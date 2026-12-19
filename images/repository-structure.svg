@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 660" width="100%" role="img">
+  <title>Repository structure of SYNWAVE-BROADCAST</title>
+  <rect width="1000" height="660" rx="8" fill="#0B0B0D"/>
+  <rect x="8" y="8" width="984" height="644" rx="6" fill="none" stroke="#5E656E"/>
+  <text x="500" y="46" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="14" font-weight="700" fill="#FF2A3C" text-anchor="middle">SYNWAVE-BROADCAST / REPOSITORY STRUCTURE</text>
+  <rect x="28" y="76" width="944" height="32" rx="6" fill="#16171A"/>
+  <rect x="28" y="76" width="3" height="32" fill="#D90429"/>
+  <text x="44" y="97" font-family="'Cascadia Code',Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="start">.github/</text>
+  <text x="560" y="97" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="13" font-weight="400" fill="#D8DDE4" text-anchor="start">Workflows and templates</text>
+  <rect x="28" y="114" width="944" height="32" rx="6" fill="#16171A"/>
+  <rect x="28" y="114" width="3" height="32" fill="#D90429"/>
+  <text x="44" y="135" font-family="'Cascadia Code',Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="start">docs/</text>
+  <text x="560" y="135" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="13" font-weight="400" fill="#D8DDE4" text-anchor="start">Documentation and figure sources</text>
+  <rect x="28" y="152" width="944" height="32" rx="6" fill="#16171A"/>
+  <rect x="28" y="152" width="3" height="32" fill="#D90429"/>
+  <text x="44" y="173" font-family="'Cascadia Code',Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="start">images/</text>
+  <text x="560" y="173" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="13" font-weight="400" fill="#D8DDE4" text-anchor="start">Banner, icon and figures</text>
+  <rect x="28" y="190" width="944" height="32" rx="6" fill="#16171A"/>
+  <rect x="28" y="190" width="3" height="32" fill="#D90429"/>
+  <text x="44" y="211" font-family="'Cascadia Code',Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="start">src/</text>
+  <text x="560" y="211" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="13" font-weight="400" fill="#D8DDE4" text-anchor="start">Source code</text>
+  <rect x="28" y="228" width="944" height="32" rx="6" fill="#16171A"/>
+  <rect x="28" y="228" width="3" height="32" fill="#D90429"/>
+  <text x="44" y="249" font-family="'Cascadia Code',Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="start">tools/</text>
+  <text x="560" y="249" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="13" font-weight="400" fill="#D8DDE4" text-anchor="start">Repository tools and validator</text>
+  <rect x="28" y="266" width="944" height="68" rx="6" fill="#16171A"/>
+  <rect x="28" y="266" width="3" height="68" fill="#D90429"/>
+  <text x="44" y="287" font-family="'Cascadia Code',Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="start">README.md, README_deu.md, README_fra.md</text>
+  <text x="44" y="305" font-family="'Cascadia Code',Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="start">README_ita.md, README_jpn.md, README_por.md</text>
+  <text x="44" y="323" font-family="'Cascadia Code',Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="start">README_spa.md, README_zho.md</text>
+  <text x="560" y="287" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="13" font-weight="400" fill="#D8DDE4" text-anchor="start">This document in eight languages</text>
+  <rect x="28" y="340" width="944" height="50" rx="6" fill="#16171A"/>
+  <rect x="28" y="340" width="3" height="50" fill="#D90429"/>
+  <text x="44" y="361" font-family="'Cascadia Code',Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="start">CODE_OF_CONDUCT.md, CONTRIBUTING.md, SECURITY.md</text>
+  <text x="44" y="379" font-family="'Cascadia Code',Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="start">SUPPORT.md</text>
+  <text x="560" y="361" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="13" font-weight="400" fill="#D8DDE4" text-anchor="start">Contribution, conduct, security and support</text>
+  <rect x="28" y="396" width="944" height="32" rx="6" fill="#16171A"/>
+  <rect x="28" y="396" width="3" height="32" fill="#D90429"/>
+  <text x="44" y="417" font-family="'Cascadia Code',Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="start">.gitattributes, .gitignore</text>
+  <text x="560" y="417" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="13" font-weight="400" fill="#D8DDE4" text-anchor="start">Git settings</text>
+  <rect x="28" y="434" width="944" height="32" rx="6" fill="#16171A"/>
+  <rect x="28" y="434" width="3" height="32" fill="#D90429"/>
+  <text x="44" y="455" font-family="'Cascadia Code',Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="start">Cargo.lock, Cargo.toml</text>
+  <text x="560" y="455" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="13" font-weight="400" fill="#D8DDE4" text-anchor="start">Build configuration</text>
+  <rect x="28" y="472" width="944" height="50" rx="6" fill="#16171A"/>
+  <rect x="28" y="472" width="3" height="50" fill="#D90429"/>
+  <text x="44" y="493" font-family="'Cascadia Code',Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="start">build-test.bat, build-test.sh, build.bat, build.sh</text>
+  <text x="44" y="511" font-family="'Cascadia Code',Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="start">test.bat, test.sh</text>
+  <text x="560" y="493" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="13" font-weight="400" fill="#D8DDE4" text-anchor="start">Build, test and run launchers</text>
+  <rect x="28" y="528" width="944" height="32" rx="6" fill="#16171A"/>
+  <rect x="28" y="528" width="3" height="32" fill="#D90429"/>
+  <text x="44" y="549" font-family="'Cascadia Code',Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="start">CHANGELOG.md</text>
+  <text x="560" y="549" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="13" font-weight="400" fill="#D8DDE4" text-anchor="start">Change history</text>
+  <rect x="28" y="566" width="944" height="32" rx="6" fill="#16171A"/>
+  <rect x="28" y="566" width="3" height="32" fill="#D90429"/>
+  <text x="44" y="587" font-family="'Cascadia Code',Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="start">LICENSE</text>
+  <text x="560" y="587" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="13" font-weight="400" fill="#D8DDE4" text-anchor="start">License text</text>
+  <rect x="28" y="604" width="944" height="32" rx="6" fill="#16171A"/>
+  <rect x="28" y="604" width="3" height="32" fill="#D90429"/>
+  <text x="44" y="625" font-family="'Cascadia Code',Consolas,'Liberation Mono',monospace" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="start">synwave.project.json</text>
+  <text x="560" y="625" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="13" font-weight="400" fill="#D8DDE4" text-anchor="start">Project manifest</text>
+</svg>

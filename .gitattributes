@@ -1,0 +1,4 @@
+# Text is kept with LF; Windows batch files keep CRLF on every platform.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.jar binary

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 190" width="100%" role="img">
+  <title>Architecture of SYNWAVE-BROADCAST</title>
+  <rect width="1000" height="190" rx="8" fill="#0B0B0D"/>
+  <rect x="8" y="8" width="984" height="174" rx="6" fill="none" stroke="#5E656E"/>
+  <text x="500" y="40" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="14" font-weight="700" fill="#FF2A3C" text-anchor="middle">ARCHITECTURE</text>
+  <rect x="30" y="66" width="270" height="92" rx="10" fill="#16171A" stroke="#5E656E" stroke-width="1"/>
+  <text x="165" y="106" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="16" font-weight="700" fill="#FFFFFF" text-anchor="middle">Operator</text>
+  <text x="165" y="132" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="13" font-weight="400" fill="#9BA1A8" text-anchor="middle">schedules</text>
+  <path d="M300 112 H365" stroke="#FF2A3C" stroke-width="2" stroke-dasharray="8 6"><animate attributeName="stroke-dashoffset" values="28;0" dur="1.6s" repeatCount="indefinite"/></path>
+  <path d="M355 105 L365 112 L355 119" fill="none" stroke="#FF2A3C" stroke-width="2"/>
+  <rect x="365" y="66" width="270" height="92" rx="10" fill="#16171A" stroke="#D90429" stroke-width="2"/>
+  <text x="500" y="106" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="16" font-weight="700" fill="#FFFFFF" text-anchor="middle">SYNWAVE-BROADCAST</text>
+  <text x="500" y="132" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="13" font-weight="400" fill="#9BA1A8" text-anchor="middle">continuity rules</text>
+  <path d="M635 112 H700" stroke="#FF2A3C" stroke-width="2" stroke-dasharray="8 6"><animate attributeName="stroke-dashoffset" values="28;0" dur="1.6s" repeatCount="indefinite"/></path>
+  <path d="M690 105 L700 112 L690 119" fill="none" stroke="#FF2A3C" stroke-width="2"/>
+  <rect x="700" y="66" width="270" height="92" rx="10" fill="#16171A" stroke="#5E656E" stroke-width="1"/>
+  <text x="835" y="106" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="16" font-weight="700" fill="#FFFFFF" text-anchor="middle">Server and chain</text>
+  <text x="835" y="132" font-family="'Segoe UI',Roboto,Arial,sans-serif" font-size="13" font-weight="400" fill="#9BA1A8" text-anchor="middle">by contract</text>
+</svg>

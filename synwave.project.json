@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "ecosystem": "SYNWAVE",
+  "name": "SYNWAVE-BROADCAST",
+  "version": "0.0.1",
+  "role": "Scheduling and coordination of services",
+  "stack": "Rust stable",
+  "technologies": [
+    "Rust",
+    "Cargo",
+    "Scheduling"
+  ],
+  "deployment_target": "Linux on the compute module",
+  "maturity": "scaffolding",
+  "evidence": "none",
+  "hardware_bound": false,
+  "family": "Signal chain",
+  "parent": "SYNWAVE-CORE",
+  "native_version": "0.0.1",
+  "build": "cargo test",
+  "notes": "Repository skeleton. Selection of primary, backup or silence from the health of the sources; tests. Nothing has run on SYNWAVE hardware."
+}

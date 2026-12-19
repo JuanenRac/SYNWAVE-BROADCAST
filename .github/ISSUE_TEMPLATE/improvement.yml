@@ -1,0 +1,17 @@
+name: Improvement proposal
+description: Propose a bounded improvement.
+title: "[Improvement]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change and acceptance criteria
+    validations:
+      required: true

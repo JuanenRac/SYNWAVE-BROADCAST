@@ -1,0 +1,17 @@
+name: Hardware validation result
+description: Record a controlled test on real hardware.
+title: "[Hardware]: "
+labels: ["status: needs hardware to verify"]
+body:
+  - type: textarea
+    id: configuration
+    attributes:
+      label: Safe test configuration (dummy load, limits, licence)
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Observed result and evidence
+    validations:
+      required: true

@@ -5,6 +5,8 @@
 // =============================================================================
 //! Which source of a service goes on air.
 
+pub mod supervision;
+
 /// What is known about a source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Health {

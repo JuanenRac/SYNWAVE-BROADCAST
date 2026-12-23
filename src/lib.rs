@@ -10,6 +10,8 @@ pub mod link;
 pub mod service;
 pub mod supervision;
 pub mod transport;
+#[cfg(test)]
+mod transport_limits;
 
 /// What is known about a source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

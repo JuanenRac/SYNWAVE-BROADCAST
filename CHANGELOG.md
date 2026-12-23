@@ -4,6 +4,11 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- A packet numbered before the first one seen (a slower second path at the start) no longer lowers the count of lost packets.
+- Tests of the inputs and outputs at their limits and across cuts: address parsing, the largest AF payload, cut files, file pacing after a pause, a TCP source that reconnects, the rolling output file and the limit and slow readers of the TCP output. Temporary files and the loopback address only.
+
 ### Added
 
 - A second network path for the primary and the backup source (`primary_path2`, `backup_path2`, `redundancy_window`), joined packet by packet, once and in order, and a second output address (`output_udp2`). Tried on the host and over the loopback address only.

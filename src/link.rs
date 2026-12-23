@@ -48,6 +48,8 @@ pub struct Tracker {
     ring: Vec<Option<(u16, u16)>>,
     stats: Stats,
     highest: u16,
+    /// How far back from `highest` the numbering has been followed; an older number was never counted as lost.
+    followed: u16,
     mismatches: u32,
     started: bool,
 }
@@ -58,6 +60,7 @@ impl Default for Tracker {
             ring: vec![None; usize::from(HISTORY)],
             stats: Stats::default(),
             highest: 0,
+            followed: 0,
             mismatches: 0,
             started: false,
         }
@@ -83,6 +86,7 @@ impl Tracker {
             }
             self.stats.lost += u64::from(ahead - 1);
             self.highest = sequence;
+            self.followed = self.followed.saturating_add(ahead).min(HISTORY);
             self.keep(sequence, mark);
             self.stats.received += 1;
             self.mismatches = 0;
@@ -107,7 +111,9 @@ impl Tracker {
                     }
                 }
                 _ => {
-                    self.stats.lost = self.stats.lost.saturating_sub(1);
+                    if self.highest.wrapping_sub(sequence) <= self.followed {
+                        self.stats.lost = self.stats.lost.saturating_sub(1);
+                    }
                     self.stats.reordered += 1;
                     self.stats.received += 1;
                     self.keep(sequence, mark);
@@ -128,6 +134,7 @@ impl Tracker {
     fn start(&mut self, sequence: u16, mark: u16) {
         self.ring.fill(None);
         self.highest = sequence;
+        self.followed = 0;
         self.keep(sequence, mark);
         self.stats.received += 1;
         self.mismatches = 0;

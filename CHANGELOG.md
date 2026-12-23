@@ -6,6 +6,10 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- A second network path for the primary and the backup source (`primary_path2`, `backup_path2`, `redundancy_window`), joined packet by packet, once and in order, and a second output address (`output_udp2`). Tried on the host and over the loopback address only.
+- Sequence and loss statistics of the sources (`src/link.rs`): lost, repeated, late and restarted numbering in the state, and figures for each path.
+- Tests with simulated paths that lose, repeat, delay, damage and truncate packets from a fixed seed, checking that what either path brought intact comes out once and in order.
+- Table in `docs/RUNNING.md` of what is and is not implemented of EDI (PFT and its protection are not reassembled here).
 - Supervision and switching service `synwave-broadcastd` (`src/bin/synwave-broadcastd.rs`, `src/service.rs`, guide in `docs/RUNNING.md`): settings file, EDI from a primary and a backup source (UDP, TCP or looped file), the existing supervision rules, emergency file, output to a file, TCP or UDP (off by default) with continuous sequence numbers, control file, state file and clean stop. Laboratory use only; not tried with equipment of others.
 - Host tests of the service with temporary files and the loopback address.
 - Supervision of the two inputs of a service (`src/supervision.rs`): health of each input from the frames that arrive (stale input, silence, damaged frames, recovery time), the switch between primary, backup and silence, optional stay on the backup and a forced source; rules in a text file (`docs/examples/supervision.conf`). Simulated time and reports only; nothing reads a network or switches equipment.

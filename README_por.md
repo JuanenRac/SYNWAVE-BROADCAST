@@ -62,14 +62,14 @@ Coordena o servidor e a cadeia de sinal através de contratos. Não gera amostra
 
 ## 🔧 O que existe hoje
 
-Um pacote Rust que escolhe a fonte principal, passa para a de reserva e fica em silêncio quando nenhuma está saudável, com testes.
+Um crate Rust que vigia as entradas principal e de reserva de um serviço (tramas paradas, em silêncio ou danificadas, tempo de recuperação), escolhe a principal, passa à reserva e mantém silêncio quando nenhuma está saudável, e um serviço que o liga a entradas e saídas EDI, com testes no computador. Não está ligado ao servidor nem experimentado em equipamento. Uma fonte pode ainda chegar por dois caminhos de rede, reunidos pacote a pacote, com estatísticas de perdas; experimentado apenas no computador e no endereço de loopback.
 
 ## 📊 Estado do projeto
 
 | Item | Estado |
 |---|---|
 | Esqueleto, testes e CI | 🟡 |
-| Funcionalidades | 💡 |
+| Funcionalidades | 🟡 |
 | Validação em hardware real | 🔴 |
 
 🟡 iniciado, 💡 previsto, 🔴 por fazer.

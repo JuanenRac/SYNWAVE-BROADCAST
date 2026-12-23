@@ -17,6 +17,7 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- README (eight languages) brought up to date from the shared sources: what is here today and the features row of the status table now say what is in the repository.
 - The name and e-mail of the author are now in the file headers and in an author section of the README in the eight languages.
 - README (eight languages): SYNWAVE-UPDATER added to the related repositories.
 - The workflows use the newer pinned versions of the actions they call.

@@ -62,14 +62,14 @@ It coordinates the server and the signal chain through contracts. It does not ge
 
 ## 🔧 What is here today
 
-A Rust crate that picks the primary source, falls back to the backup and stays silent when neither is healthy, with tests.
+A Rust crate that supervises the primary and backup inputs of a service (stale, silent or damaged frames, recovery time), picks the primary, falls back to the backup and stays silent when neither is healthy, and a service that connects it to EDI inputs and outputs, with host tests. It is not connected to the server or tried on equipment. A source can also arrive over two network paths, joined packet by packet, with loss statistics; tried on the host and over the loopback address only.
 
 ## 📊 Project status
 
 | Item | State |
 |---|---|
 | Skeleton, tests and CI | 🟡 |
-| Features | 💡 |
+| Features | 🟡 |
 | Validation on real hardware | 🔴 |
 
 🟡 started, 💡 planned, 🔴 not done.

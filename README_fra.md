@@ -62,14 +62,14 @@ Il coordonne le serveur et la chaîne de signal par des contrats. Il ne génère
 
 ## 🔧 Ce qui existe aujourd'hui
 
-Une bibliothèque Rust qui choisit la source principale, bascule sur la secours et reste silencieuse quand aucune n'est saine, avec des tests.
+Une bibliothèque Rust qui surveille les entrées principale et de secours d'un service (trames périmées, muettes ou abîmées, temps de rétablissement), choisit la principale, bascule sur le secours et reste silencieuse quand aucune n'est saine, et un service qui la relie à des entrées et sorties EDI, avec des tests sur ordinateur. Ni reliée au serveur ni essayée sur du matériel. Une source peut aussi arriver par deux chemins réseau, réunis paquet par paquet, avec des statistiques de pertes ; essayé seulement sur ordinateur et par l'adresse de bouclage.
 
 ## 📊 État du projet
 
 | Élément | État |
 |---|---|
 | Ossature, tests et CI | 🟡 |
-| Fonctions | 💡 |
+| Fonctions | 🟡 |
 | Validation sur matériel réel | 🔴 |
 
 🟡 commencé, 💡 prévu, 🔴 non fait.

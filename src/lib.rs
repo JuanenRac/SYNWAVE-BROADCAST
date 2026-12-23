@@ -5,7 +5,10 @@
 // =============================================================================
 //! Which source of a service goes on air.
 
+pub mod af;
+pub mod service;
 pub mod supervision;
+pub mod transport;
 
 /// What is known about a source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

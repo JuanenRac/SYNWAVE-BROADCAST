@@ -1,0 +1,451 @@
+// =============================================================================
+// SYNWAVE - src/service.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
+//! The switch of a service as a program that runs all the time: it takes the EDI of a primary and a backup source,
+//! supervises both, hands on the packets of the one on air, and reports its state. The caller owns the clock and calls
+//! [`Service::tick`] often (every few milliseconds). Network inputs and outputs exist only when the settings name them.
+
+use std::net::{SocketAddr, UdpSocket};
+use std::path::{Path, PathBuf};
+
+use crate::af;
+use crate::supervision::{Rules, Supervisor};
+use crate::transport::{read_packets, Fanout, Input, InputSpec, RollingFile};
+use crate::{Health, Source};
+
+/// The settings of the service. See `docs/examples/broadcastd.conf`.
+#[derive(Debug, Clone, Default)]
+pub struct Settings {
+    pub primary: Option<InputSpec>,
+    pub backup: Option<InputSpec>,
+    /// AF packets looped on air while no source is healthy.
+    pub emergency_file: Option<PathBuf>,
+    pub rules_file: Option<PathBuf>,
+    pub output_udp: Option<SocketAddr>,
+    pub output_tcp_listen: Option<SocketAddr>,
+    pub output_file: Option<PathBuf>,
+    pub file_max_mb: u64,
+    pub status_file: Option<PathBuf>,
+    pub status_interval_ms: u64,
+    /// One word: `auto`, `primary`, `backup` or `silence`.
+    pub control_file: Option<PathBuf>,
+}
+
+impl Settings {
+    /// Reads "key = value" lines; relative paths start at `directory`. The error names the line and the problem.
+    pub fn parse(text: &str, directory: &Path) -> Result<Settings, String> {
+        let mut settings = Settings {
+            file_max_mb: 100,
+            status_interval_ms: 1000,
+            ..Settings::default()
+        };
+        let mut seen: Vec<&str> = Vec::new();
+        for (index, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let number = index + 1;
+            let (key, value) = line
+                .split_once('=')
+                .map(|(key, value)| (key.trim(), value.trim()))
+                .ok_or_else(|| format!("line {number}: expected key = value"))?;
+            if seen.contains(&key) {
+                return Err(format!("line {number}: repeated key"));
+            }
+            seen.push(key);
+            let bad = || format!("line {number}: bad value for {key}");
+            let file = || {
+                (!value.is_empty())
+                    .then(|| directory.join(value))
+                    .ok_or_else(bad)
+            };
+            match key {
+                "primary" => {
+                    settings.primary = Some(InputSpec::parse(value, directory).ok_or_else(bad)?)
+                }
+                "backup" => {
+                    settings.backup = Some(InputSpec::parse(value, directory).ok_or_else(bad)?)
+                }
+                "emergency_file" => settings.emergency_file = Some(file()?),
+                "rules_file" => settings.rules_file = Some(file()?),
+                "output_udp" => settings.output_udp = Some(value.parse().map_err(|_| bad())?),
+                "output_tcp_listen" => {
+                    settings.output_tcp_listen = Some(value.parse().map_err(|_| bad())?)
+                }
+                "output_file" => settings.output_file = Some(file()?),
+                "file_max_mb" => {
+                    settings.file_max_mb = value
+                        .parse()
+                        .ok()
+                        .filter(|n| (1..=100_000).contains(n))
+                        .ok_or_else(bad)?
+                }
+                "status_file" => settings.status_file = Some(file()?),
+                "status_interval_ms" => {
+                    settings.status_interval_ms = value
+                        .parse()
+                        .ok()
+                        .filter(|n| (100..=60_000).contains(n))
+                        .ok_or_else(bad)?
+                }
+                "control_file" => settings.control_file = Some(file()?),
+                _ => return Err(format!("line {number}: unknown key {key}")),
+            }
+        }
+        if settings.primary.is_none() {
+            return Err("primary is missing".to_string());
+        }
+        Ok(settings)
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct Counters {
+    good: u64,
+    damaged: u64,
+    blank: u64,
+}
+
+pub struct Service {
+    settings: Settings,
+    supervisor: Supervisor,
+    inputs: [Option<Input>; 2],
+    counters: [Counters; 2],
+    health: [Health; 2],
+    emergency: Vec<Vec<u8>>,
+    emergency_next: usize,
+    emergency_due: Option<u64>,
+    udp: Option<UdpSocket>,
+    fanout: Option<Fanout>,
+    file: Option<RollingFile>,
+    on_air: Source,
+    sequence: u16,
+    sent: u64,
+    errors: u64,
+    control_read_ms: Option<u64>,
+}
+
+impl Service {
+    pub fn open(settings: Settings) -> Result<Service, String> {
+        let rules = match &settings.rules_file {
+            Some(path) => {
+                let text = std::fs::read_to_string(path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                Rules::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?
+            }
+            None => Rules::default(),
+        };
+        let mut inputs = [None, None];
+        for (slot, spec) in inputs.iter_mut().zip([&settings.primary, &settings.backup]) {
+            if let Some(spec) = spec {
+                *slot = Some(Input::open(spec)?);
+            }
+        }
+        let emergency = match &settings.emergency_file {
+            Some(path) => read_packets(path)?
+                .into_iter()
+                .filter(|p| af::is_sound(p))
+                .collect(),
+            None => Vec::new(),
+        };
+        let udp = match settings.output_udp {
+            Some(target) => {
+                let any = if target.is_ipv4() {
+                    "0.0.0.0:0"
+                } else {
+                    "[::]:0"
+                };
+                let socket = UdpSocket::bind(any).map_err(|e| e.to_string())?;
+                socket.connect(target).map_err(|e| e.to_string())?;
+                socket.set_nonblocking(true).map_err(|e| e.to_string())?;
+                Some(socket)
+            }
+            None => None,
+        };
+        let fanout = settings.output_tcp_listen.map(Fanout::open).transpose()?;
+        let file = settings
+            .output_file
+            .clone()
+            .map(|path| RollingFile::create(path, settings.file_max_mb << 20))
+            .transpose()?;
+        Ok(Service {
+            supervisor: Supervisor::new(rules).map_err(str::to_string)?,
+            settings,
+            inputs,
+            counters: [Counters::default(); 2],
+            health: [Health::Unknown; 2],
+            emergency,
+            emergency_next: 0,
+            emergency_due: None,
+            udp,
+            fanout,
+            file,
+            on_air: Source::Silence,
+            sequence: 0,
+            sent: 0,
+            errors: 0,
+            control_read_ms: None,
+        })
+    }
+
+    /// Takes what has arrived, decides which source is on air and hands on its packets.
+    pub fn tick(&mut self, now_ms: u64) {
+        self.read_control(now_ms);
+        let mut arrived: [Vec<Vec<u8>>; 2] = [Vec::new(), Vec::new()];
+        for (index, input) in self.inputs.iter_mut().enumerate() {
+            let Some(input) = input else { continue };
+            input.poll(now_ms, &mut arrived[index]);
+            let monitor = if index == 0 {
+                &mut self.supervisor.primary
+            } else {
+                &mut self.supervisor.backup
+            };
+            let counters = &mut self.counters[index];
+            arrived[index].retain(|packet| {
+                let sound = af::is_sound(packet);
+                let blank = sound && af::is_blank(packet);
+                if !sound {
+                    counters.damaged += 1;
+                } else if blank {
+                    counters.blank += 1;
+                } else {
+                    counters.good += 1;
+                }
+                monitor.frame(now_ms, if blank { -120.0 } else { 0.0 }, !sound);
+                sound
+            });
+        }
+        self.on_air = self.supervisor.poll(now_ms);
+        self.health = [
+            self.supervisor.primary.poll(now_ms),
+            self.supervisor.backup.poll(now_ms),
+        ];
+        if let Some(fanout) = &mut self.fanout {
+            fanout.accept();
+        }
+        match self.on_air {
+            Source::Primary => self.forward(std::mem::take(&mut arrived[0])),
+            Source::Backup => self.forward(std::mem::take(&mut arrived[1])),
+            Source::Silence => self.emergency(now_ms),
+        }
+        if self.on_air != Source::Silence {
+            self.emergency_due = None;
+        }
+    }
+
+    fn emergency(&mut self, now_ms: u64) {
+        if self.emergency.is_empty() {
+            return;
+        }
+        let mut due = self.emergency_due.unwrap_or(now_ms);
+        if now_ms.saturating_sub(due) > 1000 {
+            due = now_ms;
+        }
+        let mut packets = Vec::new();
+        while due <= now_ms {
+            packets.push(self.emergency[self.emergency_next].clone());
+            self.emergency_next = (self.emergency_next + 1) % self.emergency.len();
+            due += 24;
+        }
+        self.emergency_due = Some(due);
+        self.forward(packets);
+    }
+
+    fn forward(&mut self, packets: Vec<Vec<u8>>) {
+        for mut packet in packets {
+            af::renumber(&mut packet, self.sequence);
+            self.sequence = self.sequence.wrapping_add(1);
+            self.sent += 1;
+            if let Some(socket) = &self.udp {
+                if socket.send(&packet).is_err() {
+                    self.errors += 1;
+                }
+            }
+            if let Some(fanout) = &mut self.fanout {
+                fanout.send(&packet);
+            }
+            if let Some(file) = &mut self.file {
+                if !file.write(&packet) {
+                    self.errors += 1;
+                }
+            }
+        }
+    }
+
+    // Once a second. No file means automatic; an unknown word keeps what was chosen before.
+    fn read_control(&mut self, now_ms: u64) {
+        let Some(path) = &self.settings.control_file else {
+            return;
+        };
+        if self
+            .control_read_ms
+            .is_some_and(|last| now_ms.saturating_sub(last) < 1000)
+        {
+            return;
+        }
+        self.control_read_ms = Some(now_ms);
+        let word = std::fs::read_to_string(path).unwrap_or_else(|_| "auto".to_string());
+        match word.trim() {
+            "auto" => self.supervisor.force(None),
+            "primary" => self.supervisor.force(Some(Source::Primary)),
+            "backup" => self.supervisor.force(Some(Source::Backup)),
+            "silence" => self.supervisor.force(Some(Source::Silence)),
+            _ => self.errors += 1,
+        }
+    }
+
+    pub fn on_air(&self) -> Source {
+        self.on_air
+    }
+
+    /// The state as JSON.
+    pub fn status(&self) -> String {
+        let inputs: Vec<String> = ["primary", "backup"]
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| self.inputs[*index].is_some())
+            .map(|(index, name)| {
+                let c = self.counters[index];
+                format!(
+                    "{{\"input\":\"{name}\",\"health\":\"{:?}\",\"good\":{},\"damaged\":{},\"blank\":{}}}",
+                    self.health[index], c.good, c.damaged, c.blank
+                )
+            })
+            .collect();
+        let alarms = (0..2)
+            .filter(|&i| self.inputs[i].is_some() && self.health[i] == Health::Faulty)
+            .count()
+            + usize::from(self.on_air == Source::Silence);
+        format!(
+            "{{\"service\":\"synwave-broadcastd\",\"on_air\":\"{:?}\",\"alarms\":{alarms},\"changes\":{},\"packets_sent\":{},\"output_errors\":{},\"tcp_clients\":{},\"inputs\":[{}]}}\n",
+            self.on_air,
+            self.supervisor.changes(),
+            self.sent,
+            self.errors,
+            self.fanout.as_ref().map_or(0, Fanout::clients),
+            inputs.join(",")
+        )
+    }
+
+    /// Writes the status file in one step, so a reader never sees half of it.
+    pub fn write_status(&self) -> std::io::Result<()> {
+        let Some(path) = &self.settings.status_file else {
+            return Ok(());
+        };
+        let mut temporary = path.clone().into_os_string();
+        temporary.push(".tmp");
+        std::fs::write(&temporary, self.status())?;
+        std::fs::rename(&temporary, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::af::test_packet;
+
+    fn directory(name: &str) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("synwave_broadcast_{name}_{}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn save(path: &Path, value: u8) {
+        let mut data = Vec::new();
+        for i in 0..5 {
+            data.extend(test_packet(i, &[value; 24]));
+        }
+        std::fs::write(path, data).unwrap();
+    }
+
+    #[test]
+    fn settings_are_read_and_checked() {
+        let base = Path::new("base");
+        let example = include_str!("../docs/examples/broadcastd.conf");
+        let settings = Settings::parse(example, base).unwrap();
+        assert!(settings.output_udp.is_none() && settings.output_tcp_listen.is_none());
+        for bad in [
+            "",
+            "primary = tcp:host:1",
+            "primary = file:",
+            "primary = udp:127.0.0.1:1\nprimary = udp:127.0.0.1:2",
+            "primary = udp:127.0.0.1:1\nfile_max_mb = 0",
+            "primary = udp:127.0.0.1:1\nwhat = 1",
+            "no equals sign",
+        ] {
+            assert!(Settings::parse(bad, base).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_blank_primary_gives_way_to_the_backup_and_the_output_is_numbered_in_order() {
+        let dir = directory("files");
+        save(&dir.join("good.edi"), 7);
+        save(&dir.join("blank.edi"), 0);
+        save(&dir.join("emergency.edi"), 3);
+        std::fs::write(
+            dir.join("rules"),
+            "fail_after_ms = 100\nrecover_after_ms = 100\n",
+        )
+        .unwrap();
+        let text = "primary = file:good.edi\nbackup = file:good.edi\nemergency_file = emergency.edi\nrules_file = rules\n\
+                    output_file = out.edi\nstatus_file = status.json\ncontrol_file = control\n";
+        let mut service = Service::open(Settings::parse(text, &dir).unwrap()).unwrap();
+        for step in 0..50u64 {
+            service.tick(step * 24);
+        }
+        assert_eq!(service.on_air(), Source::Primary);
+        // the primary goes blank
+        service.inputs[0] = Some(Input::open(&InputSpec::File(dir.join("blank.edi"))).unwrap());
+        for step in 50..100u64 {
+            service.tick(step * 24);
+        }
+        assert_eq!(service.on_air(), Source::Backup);
+        std::fs::write(dir.join("control"), "silence\n").unwrap();
+        for step in 100..150u64 {
+            service.tick(step * 24);
+        }
+        assert_eq!(service.on_air(), Source::Silence);
+        service.write_status().unwrap();
+        let status = std::fs::read_to_string(dir.join("status.json")).unwrap();
+        assert!(
+            status.contains("\"on_air\":\"Silence\"") && status.contains("\"alarms\":2"),
+            "{status}"
+        );
+        let out = read_packets(&dir.join("out.edi")).unwrap();
+        assert!(out.len() > 100);
+        for (i, packet) in out.iter().enumerate() {
+            assert!(af::is_sound(packet));
+            assert_eq!(u16::from_be_bytes([packet[6], packet[7]]), i as u16);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sources_over_the_loopback_address_reach_a_tcp_client() {
+        use std::io::{Read, Write};
+        let dir = directory("net");
+        std::fs::write(dir.join("rules"), "recover_after_ms = 0\n").unwrap();
+        let text = "primary = tcp:127.0.0.1:39471\nbackup = udp:127.0.0.1:39472\nrules_file = rules\noutput_tcp_listen = 127.0.0.1:39473\n";
+        let mut service = Service::open(Settings::parse(text, &dir).unwrap()).unwrap();
+        let mut source = std::net::TcpStream::connect("127.0.0.1:39471").unwrap();
+        let mut listener = std::net::TcpStream::connect("127.0.0.1:39473").unwrap();
+        listener
+            .set_read_timeout(Some(std::time::Duration::from_millis(200)))
+            .unwrap();
+        for i in 0..10u16 {
+            source.write_all(&test_packet(i, &[1; 24])).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            service.tick(u64::from(i) * 24);
+        }
+        assert_eq!(service.on_air(), Source::Primary);
+        let mut received = vec![0u8; 4096];
+        let size = listener.read(&mut received).unwrap();
+        assert!(size > 40 && received.starts_with(b"AF"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

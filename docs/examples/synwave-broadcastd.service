@@ -1,0 +1,18 @@
+# systemd unit for synwave-broadcastd. Adjust the paths.
+[Unit]
+Description=SYNWAVE input supervision and switching
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/opt/synwave/bin/synwave-broadcastd --config /etc/synwave/broadcastd.conf
+Restart=always
+RestartSec=2
+DynamicUser=yes
+StateDirectory=synwave-broadcastd
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

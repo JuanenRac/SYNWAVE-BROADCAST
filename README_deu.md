@@ -62,14 +62,14 @@ Es koordiniert Server und Signalkette über Verträge. Es erzeugt keine Signalab
 
 ## 🔧 Was heute vorhanden ist
 
-Ein Rust-Crate, das die Hauptquelle wählt, auf die Reserve wechselt und stumm bleibt, wenn keine gesund ist, mit Tests.
+Ein Rust-Crate, das Haupt- und Reserveeingang eines Dienstes überwacht (veraltete, stumme oder beschädigte Frames, Erholzeit), den Haupteingang wählt, auf die Reserve umschaltet und stumm bleibt, wenn keiner gesund ist, und ein Dienst, der es mit EDI-Ein- und -Ausgängen verbindet, mit Tests auf dem Rechner. Weder mit dem Server verbunden noch an Geräten erprobt. Eine Quelle kann auch über zwei Netzwerkwege eintreffen, die Paket für Paket zusammengeführt werden, mit Verluststatistik; nur auf dem Rechner und über die Loopback-Adresse erprobt.
 
 ## 📊 Projektstatus
 
 | Punkt | Stand |
 |---|---|
 | Grundgerüst, Tests und CI | 🟡 |
-| Funktionen | 💡 |
+| Funktionen | 🟡 |
 | Prüfung auf echter Hardware | 🔴 |
 
 🟡 begonnen, 💡 geplant, 🔴 nicht erfolgt.

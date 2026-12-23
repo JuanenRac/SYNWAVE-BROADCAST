@@ -62,14 +62,14 @@ Coordina el servidor y la cadena de señal mediante contratos. No genera muestra
 
 ## 🔧 Qué hay hoy
 
-Un paquete Rust que elige la fuente principal, pasa a la de respaldo y se queda en silencio cuando ninguna está sana, con pruebas.
+Un crate de Rust que vigila las entradas principal y de reserva de un servicio (tramas paradas, silenciosas o dañadas, tiempo de recuperación), elige la principal, pasa a la de reserva y guarda silencio cuando ninguna está sana, y un servicio que lo conecta a entradas y salidas EDI, con pruebas en el ordenador. No está conectado al servidor ni probado en equipos. Una fuente puede llegar además por dos caminos de red, unidos paquete a paquete, con estadísticas de pérdidas; probado solo en el ordenador y por la dirección de bucle local.
 
 ## 📊 Estado del proyecto
 
 | Elemento | Estado |
 |---|---|
 | Esqueleto, pruebas y CI | 🟡 |
-| Funciones | 💡 |
+| Funciones | 🟡 |
 | Validación en hardware real | 🔴 |
 
 🟡 empezado, 💡 previsto, 🔴 sin hacer.

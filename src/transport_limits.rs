@@ -1,5 +1,5 @@
 // =============================================================================
-// SYNWAVE - tests/transport_limits.rs
+// SYNWAVE - src/transport_limits.rs
 // Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::Duration;
 
-use synwave_broadcast::af::{self, Splitter, MAX_PAYLOAD};
-use synwave_broadcast::link::{Arrival, Tracker};
-use synwave_broadcast::transport::{read_packets, Fanout, Input, InputSpec, RollingFile};
+use crate::af::{self, Splitter, MAX_PAYLOAD};
+use crate::link::{Arrival, Tracker};
+use crate::transport::{read_packets, Fanout, Input, InputSpec, RollingFile};
 
 /// A packet with a payload of zeros, a sequence number and a right CRC.
 fn packet(sequence: u16, payload: usize) -> Vec<u8> {

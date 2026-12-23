@@ -11,6 +11,7 @@ use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 
 use crate::af;
+use crate::link::{self, Merge, Stats, Tracker};
 use crate::supervision::{Rules, Supervisor};
 use crate::transport::{read_packets, Fanout, Input, InputSpec, RollingFile};
 use crate::{Health, Source};
@@ -20,10 +21,17 @@ use crate::{Health, Source};
 pub struct Settings {
     pub primary: Option<InputSpec>,
     pub backup: Option<InputSpec>,
+    /// A second network path of the same source, joined with the first one packet by packet.
+    pub primary_path2: Option<InputSpec>,
+    pub backup_path2: Option<InputSpec>,
+    /// Packets held for a missing one when a source has two paths.
+    pub redundancy_window: usize,
     /// AF packets looped on air while no source is healthy.
     pub emergency_file: Option<PathBuf>,
     pub rules_file: Option<PathBuf>,
     pub output_udp: Option<SocketAddr>,
+    /// The same packets to a second address.
+    pub output_udp2: Option<SocketAddr>,
     pub output_tcp_listen: Option<SocketAddr>,
     pub output_file: Option<PathBuf>,
     pub file_max_mb: u64,
@@ -39,6 +47,7 @@ impl Settings {
         let mut settings = Settings {
             file_max_mb: 100,
             status_interval_ms: 1000,
+            redundancy_window: 8,
             ..Settings::default()
         };
         let mut seen: Vec<&str> = Vec::new();
@@ -69,6 +78,19 @@ impl Settings {
                 "backup" => {
                     settings.backup = Some(InputSpec::parse(value, directory).ok_or_else(bad)?)
                 }
+                "primary_path2" => {
+                    settings.primary_path2 =
+                        Some(InputSpec::parse(value, directory).ok_or_else(bad)?)
+                }
+                "backup_path2" => {
+                    settings.backup_path2 =
+                        Some(InputSpec::parse(value, directory).ok_or_else(bad)?)
+                }
+                "redundancy_window" => {
+                    settings.redundancy_window =
+                        value.parse().ok().filter(|n| *n <= 64).ok_or_else(bad)?
+                }
+                "output_udp2" => settings.output_udp2 = Some(value.parse().map_err(|_| bad())?),
                 "emergency_file" => settings.emergency_file = Some(file()?),
                 "rules_file" => settings.rules_file = Some(file()?),
                 "output_udp" => settings.output_udp = Some(value.parse().map_err(|_| bad())?),
@@ -98,6 +120,22 @@ impl Settings {
         if settings.primary.is_none() {
             return Err("primary is missing".to_string());
         }
+        // A file repeats its numbers, so only network sources can have two paths.
+        let network =
+            |spec: &Option<InputSpec>| matches!(spec, Some(InputSpec::Udp(_) | InputSpec::Tcp(_)));
+        for (name, first, second) in [
+            ("primary", &settings.primary, &settings.primary_path2),
+            ("backup", &settings.backup, &settings.backup_path2),
+        ] {
+            if second.is_some() && !(network(first) && network(second)) {
+                return Err(format!(
+                    "{name}_path2 needs a udp or tcp {name} and {name}_path2"
+                ));
+            }
+        }
+        if settings.output_udp2.is_some() && settings.output_udp.is_none() {
+            return Err("output_udp2 needs output_udp".to_string());
+        }
         Ok(settings)
     }
 }
@@ -109,16 +147,54 @@ struct Counters {
     blank: u64,
 }
 
+/// The second path of a source and what joins it with the first.
+struct Dual {
+    second: Input,
+    merge: Merge,
+    alone: [Tracker; 2],
+    damaged: [u64; 2],
+}
+
+impl Dual {
+    /// Takes the packets of both paths in turns and gives the sound ones, once and in order.
+    fn join(&mut self, first: Vec<Vec<u8>>, second: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        let mut paths = [first.into_iter(), second.into_iter()];
+        loop {
+            let mut any = false;
+            for (index, packets) in paths.iter_mut().enumerate() {
+                let Some(packet) = packets.next() else {
+                    continue;
+                };
+                any = true;
+                if af::is_sound(&packet) {
+                    let (sequence, mark) = link::numbers(&packet);
+                    self.alone[index].observe(sequence, mark);
+                    self.merge.push(packet, &mut out);
+                } else {
+                    self.damaged[index] += 1;
+                }
+            }
+            if !any {
+                return out;
+            }
+        }
+    }
+}
+
 pub struct Service {
     settings: Settings,
     supervisor: Supervisor,
     inputs: [Option<Input>; 2],
+    dual: [Option<Dual>; 2],
+    /// Numbers of the sources with one path.
+    single: [Tracker; 2],
     counters: [Counters; 2],
     health: [Health; 2],
     emergency: Vec<Vec<u8>>,
     emergency_next: usize,
     emergency_due: Option<u64>,
-    udp: Option<UdpSocket>,
+    udp: Vec<UdpSocket>,
     fanout: Option<Fanout>,
     file: Option<RollingFile>,
     on_air: Source,
@@ -151,20 +227,25 @@ impl Service {
                 .collect(),
             None => Vec::new(),
         };
-        let udp = match settings.output_udp {
-            Some(target) => {
-                let any = if target.is_ipv4() {
-                    "0.0.0.0:0"
-                } else {
-                    "[::]:0"
-                };
-                let socket = UdpSocket::bind(any).map_err(|e| e.to_string())?;
-                socket.connect(target).map_err(|e| e.to_string())?;
-                socket.set_nonblocking(true).map_err(|e| e.to_string())?;
-                Some(socket)
+        let mut dual = [None, None];
+        for (slot, spec) in dual
+            .iter_mut()
+            .zip([&settings.primary_path2, &settings.backup_path2])
+        {
+            if let Some(spec) = spec {
+                *slot = Some(Dual {
+                    second: Input::open(spec)?,
+                    merge: Merge::new(settings.redundancy_window),
+                    alone: Default::default(),
+                    damaged: [0; 2],
+                });
             }
-            None => None,
-        };
+        }
+        let udp = [settings.output_udp, settings.output_udp2]
+            .into_iter()
+            .flatten()
+            .map(sender)
+            .collect::<Result<Vec<_>, _>>()?;
         let fanout = settings.output_tcp_listen.map(Fanout::open).transpose()?;
         let file = settings
             .output_file
@@ -175,6 +256,8 @@ impl Service {
             supervisor: Supervisor::new(rules).map_err(str::to_string)?,
             settings,
             inputs,
+            dual,
+            single: Default::default(),
             counters: [Counters::default(); 2],
             health: [Health::Unknown; 2],
             emergency,
@@ -198,6 +281,16 @@ impl Service {
         for (index, input) in self.inputs.iter_mut().enumerate() {
             let Some(input) = input else { continue };
             input.poll(now_ms, &mut arrived[index]);
+            if let Some(dual) = &mut self.dual[index] {
+                let mut other = Vec::new();
+                dual.second.poll(now_ms, &mut other);
+                arrived[index] = dual.join(std::mem::take(&mut arrived[index]), other);
+            } else {
+                for packet in arrived[index].iter().filter(|p| af::is_sound(p)) {
+                    let (sequence, mark) = link::numbers(packet);
+                    self.single[index].observe(sequence, mark);
+                }
+            }
             let monitor = if index == 0 {
                 &mut self.supervisor.primary
             } else {
@@ -259,7 +352,7 @@ impl Service {
             af::renumber(&mut packet, self.sequence);
             self.sequence = self.sequence.wrapping_add(1);
             self.sent += 1;
-            if let Some(socket) = &self.udp {
+            for socket in &self.udp {
                 if socket.send(&packet).is_err() {
                     self.errors += 1;
                 }
@@ -309,9 +402,10 @@ impl Service {
             .filter(|(index, _)| self.inputs[*index].is_some())
             .map(|(index, name)| {
                 let c = self.counters[index];
+                let (s, paths) = self.numbering(index);
                 format!(
-                    "{{\"input\":\"{name}\",\"health\":\"{:?}\",\"good\":{},\"damaged\":{},\"blank\":{}}}",
-                    self.health[index], c.good, c.damaged, c.blank
+                    "{{\"input\":\"{name}\",\"health\":\"{:?}\",\"good\":{},\"damaged\":{},\"blank\":{},\"lost\":{},\"duplicated\":{},\"reordered\":{},\"restarts\":{}{paths}}}",
+                    self.health[index], c.good, c.damaged, c.blank, s.lost, s.duplicated, s.reordered, s.restarts
                 )
             })
             .collect();
@@ -330,6 +424,26 @@ impl Service {
         )
     }
 
+    // The numbers of one source, and the JSON of its paths when it has two.
+    fn numbering(&self, index: usize) -> (Stats, String) {
+        let Some(dual) = &self.dual[index] else {
+            return (self.single[index].stats(), String::new());
+        };
+        let paths: Vec<String> = (0..2)
+            .map(|path| {
+                let s = dual.alone[path].stats();
+                format!(
+                    "{{\"packets\":{},\"damaged\":{},\"lost\":{}}}",
+                    s.received, dual.damaged[path], s.lost
+                )
+            })
+            .collect();
+        (
+            dual.merge.stats(),
+            format!(",\"paths\":[{}]", paths.join(",")),
+        )
+    }
+
     /// Writes the status file in one step, so a reader never sees half of it.
     pub fn write_status(&self) -> std::io::Result<()> {
         let Some(path) = &self.settings.status_file else {
@@ -340,6 +454,19 @@ impl Service {
         std::fs::write(&temporary, self.status())?;
         std::fs::rename(&temporary, path)
     }
+}
+
+// A socket that sends to one address.
+fn sender(target: SocketAddr) -> Result<UdpSocket, String> {
+    let any = if target.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    };
+    let socket = UdpSocket::bind(any).map_err(|e| e.to_string())?;
+    socket.connect(target).map_err(|e| e.to_string())?;
+    socket.set_nonblocking(true).map_err(|e| e.to_string())?;
+    Ok(socket)
 }
 
 #[cfg(test)]
@@ -447,5 +574,67 @@ mod tests {
         let size = listener.read(&mut received).unwrap();
         assert!(size > 40 && received.starts_with(b"AF"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_source_on_two_paths_is_joined_and_sent_to_two_addresses() {
+        let dir = directory("paths");
+        std::fs::write(dir.join("rules"), "recover_after_ms = 0\n").unwrap();
+        let receivers = [(); 2].map(|_| {
+            let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_millis(500)))
+                .unwrap();
+            socket
+        });
+        let text = format!(
+            "primary = udp:127.0.0.1:39474\nprimary_path2 = udp:127.0.0.1:39475\nrules_file = rules\noutput_udp = {}\noutput_udp2 = {}\n",
+            receivers[0].local_addr().unwrap(),
+            receivers[1].local_addr().unwrap()
+        );
+        let mut service = Service::open(Settings::parse(&text, &dir).unwrap()).unwrap();
+        let source = UdpSocket::bind("127.0.0.1:0").unwrap();
+        for i in 0..12u16 {
+            let packet = test_packet(i, &[1; 24]);
+            // each path loses other packets
+            if i == 0 || i % 3 != 0 {
+                source.send_to(&packet, "127.0.0.1:39474").unwrap();
+            }
+            if i == 0 || i % 3 != 1 {
+                source.send_to(&packet, "127.0.0.1:39475").unwrap();
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        service.tick(0);
+        assert_eq!(service.on_air(), Source::Primary);
+        let status = service.status();
+        assert!(
+            status.contains("\"good\":12") && status.contains("\"lost\":0"),
+            "{status}"
+        );
+        assert!(status.contains("\"paths\":[{"), "{status}");
+        for receiver in &receivers {
+            let mut buffer = [0u8; 2048];
+            for i in 0..12u16 {
+                let size = receiver.recv(&mut buffer).unwrap();
+                assert!(af::is_sound(&buffer[..size]));
+                assert_eq!(u16::from_be_bytes([buffer[6], buffer[7]]), i);
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_second_path_needs_two_network_sources() {
+        let base = Path::new("base");
+        for bad in [
+            "primary = file:a\nprimary_path2 = udp:127.0.0.1:1",
+            "primary = udp:127.0.0.1:1\nprimary_path2 = file:a",
+            "primary = udp:127.0.0.1:1\nbackup_path2 = udp:127.0.0.1:2",
+            "primary = udp:127.0.0.1:1\nredundancy_window = 65",
+            "primary = udp:127.0.0.1:1\noutput_udp2 = 127.0.0.1:2",
+        ] {
+            assert!(Settings::parse(bad, base).is_err(), "{bad}");
+        }
     }
 }

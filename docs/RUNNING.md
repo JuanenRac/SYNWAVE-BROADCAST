@@ -18,6 +18,23 @@ The settings are explained in `docs/examples/broadcastd.conf`; the rules of the 
 
 To check the output, set `output_file` and read it with `dablin -f edi on_air.edi` (dablin is not part of SYNWAVE; this check has not been done yet).
 
+## Two network paths
+
+A `udp` or `tcp` source can arrive twice: `primary_path2` and `backup_path2` add the second path. Both must carry the same packets of one source. A packet that either path brings is handed on once and in order; a missing one is waited for until `redundancy_window` later ones are held. With two paths only packets with a right CRC are taken, and a damaged one is counted against its path, not against the source. `output_udp2` sends the output to a second address as well.
+
+For every source the status shows `lost`, `duplicated`, `reordered` and `restarts` from the AF sequence numbers, and with two paths the packets, damaged packets and losses of each. A packet lost at the very end of a stream cannot be counted.
+
+## What is and is not implemented of EDI
+
+| Item | State |
+|---|---|
+| AF layer of ETSI TS 102 821: cutting a stream, sequence number, CRC | implemented |
+| PFT layer (fragments and Reed-Solomon protection) | not implemented here; SYNWAVE-MUX has it |
+| TAG items | only `est<n>` data is looked at, to tell blank data |
+| Two-path joining | a method of this project, not part of the specification |
+
+Nothing has been exchanged with equipment or software of others.
+
 ## Stop, supervision and state
 
 SIGINT or SIGTERM stops the service after the frame in hand; output files stay complete. The status file is one line of JSON, replaced in one step, so another program can read it at any moment. Example systemd units are next to the example settings in `docs/examples`.

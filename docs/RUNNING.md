@@ -10,7 +10,7 @@ target/release/synwave-broadcastd --config docs/examples/broadcastd.conf
 
 The settings are explained in `docs/examples/broadcastd.conf`; the rules of the supervision in `docs/examples/supervision.conf`.
 
-- Sources: `udp:` (one AF packet in each datagram, PFT is not reassembled here), `tcp:` (the service listens) or `file:` (looped, one packet every 24 ms).
+- Sources: `udp:` (one AF packet in each datagram, PFT is not reassembled here; an IPv4 multicast address is joined as a group, on `multicast_interface` if set), `tcp:` (the service listens) or `file:` (looped, one packet every 24 ms).
 - A packet with a wrong CRC is damaged and is not handed on. A packet whose sub-channel bytes are all zero counts as silence. This looks at the coded bytes only: a source that codes silent audio is not detected.
 - While neither source is healthy nothing is sent, or `emergency_file` is looped.
 - The sequence numbers of the output are given by this service, so a switch leaves no gap in them. Time stamps and frame counts inside the packets are passed on unchanged: the two sources must come from the same multiplex clock for a receiver not to notice the switch.

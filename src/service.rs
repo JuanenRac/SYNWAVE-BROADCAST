@@ -7,7 +7,7 @@
 //! supervises both, hands on the packets of the one on air, and reports its state. The caller owns the clock and calls
 //! [`Service::tick`] often (every few milliseconds). Network inputs and outputs exist only when the settings name them.
 
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 
 use crate::af;
@@ -26,6 +26,8 @@ pub struct Settings {
     pub backup_path2: Option<InputSpec>,
     /// Packets held for a missing one when a source has two paths.
     pub redundancy_window: usize,
+    /// Where multicast groups of the udp sources are joined; unset: chosen by the system.
+    pub multicast_interface: Option<Ipv4Addr>,
     /// AF packets looped on air while no source is healthy.
     pub emergency_file: Option<PathBuf>,
     pub rules_file: Option<PathBuf>,
@@ -89,6 +91,9 @@ impl Settings {
                 "redundancy_window" => {
                     settings.redundancy_window =
                         value.parse().ok().filter(|n| *n <= 64).ok_or_else(bad)?
+                }
+                "multicast_interface" => {
+                    settings.multicast_interface = Some(value.parse().map_err(|_| bad())?)
                 }
                 "output_udp2" => settings.output_udp2 = Some(value.parse().map_err(|_| bad())?),
                 "emergency_file" => settings.emergency_file = Some(file()?),
@@ -214,10 +219,13 @@ impl Service {
             }
             None => Rules::default(),
         };
+        let interface = settings
+            .multicast_interface
+            .unwrap_or(Ipv4Addr::UNSPECIFIED);
         let mut inputs = [None, None];
         for (slot, spec) in inputs.iter_mut().zip([&settings.primary, &settings.backup]) {
             if let Some(spec) = spec {
-                *slot = Some(Input::open(spec)?);
+                *slot = Some(Input::open_on(spec, interface)?);
             }
         }
         let emergency = match &settings.emergency_file {
@@ -234,7 +242,7 @@ impl Service {
         {
             if let Some(spec) = spec {
                 *slot = Some(Dual {
-                    second: Input::open(spec)?,
+                    second: Input::open_on(spec, interface)?,
                     merge: Merge::new(settings.redundancy_window),
                     alone: Default::default(),
                     damaged: [0; 2],
@@ -621,6 +629,27 @@ mod tests {
                 assert_eq!(u16::from_be_bytes([buffer[6], buffer[7]]), i);
             }
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    // A simulated EDI source that sends to a group over the loopback interface.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_source_sent_to_a_multicast_group_is_received() {
+        let dir = directory("group");
+        std::fs::write(dir.join("rules"), "recover_after_ms = 0\n").unwrap();
+        let text = "primary = udp:239.192.71.9:39476\nmulticast_interface = 127.0.0.1\nrules_file = rules\n";
+        let mut service = Service::open(Settings::parse(text, &dir).unwrap()).unwrap();
+        let source = UdpSocket::bind("127.0.0.1:0").unwrap();
+        for i in 0..5u16 {
+            source
+                .send_to(&test_packet(i, &[1; 24]), "239.192.71.9:39476")
+                .unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        service.tick(0);
+        let status = service.status();
+        assert!(status.contains("\"good\":5"), "{status}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

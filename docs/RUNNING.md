@@ -18,6 +18,12 @@ The settings are explained in `docs/examples/broadcastd.conf`; the rules of the 
 
 To check the output, set `output_file` and read it with `dablin -f edi on_air.edi` (dablin is not part of SYNWAVE; this check has not been done yet).
 
+## Filter by sender address
+
+Off unless set. `primary_from`, `backup_from`, `primary_path2_from` and `backup_path2_from` name the addresses (up to eight, numbers, no ranges) that the `udp` or `tcp` input of that name takes packets from. A datagram from another address is dropped; a `tcp` connection from another address is closed and the one in use is kept. The status then carries `refused` for that source. A filter on a source without a network input is refused at start.
+
+It is not an authentication: the sender address of a UDP datagram can be forged. Keep the inputs on a network of their own. Tried over the loopback address only.
+
 ## Two network paths
 
 A `udp` or `tcp` source can arrive twice: `primary_path2` and `backup_path2` add the second path. Both must carry the same packets of one source. A packet that either path brings is handed on once and in order; a missing one is waited for until `redundancy_window` later ones are held. With two paths only packets with a right CRC are taken, and a damaged one is counted against its path, not against the source. `output_udp2` sends the output to a second address as well.

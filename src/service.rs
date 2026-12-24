@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use crate::af;
 use crate::link::{self, Merge, Stats, Tracker};
 use crate::supervision::{Rules, Supervisor};
-use crate::transport::{read_packets, Fanout, Input, InputSpec, RollingFile};
+use crate::transport::{read_packets, Fanout, Input, InputSpec, RollingFile, SourceFilter};
 use crate::{Health, Source};
 
 /// The settings of the service. See `docs/examples/broadcastd.conf`.
@@ -24,6 +24,10 @@ pub struct Settings {
     /// A second network path of the same source, joined with the first one packet by packet.
     pub primary_path2: Option<InputSpec>,
     pub backup_path2: Option<InputSpec>,
+    /// Addresses the primary and the backup take packets from; empty takes them from anywhere.
+    pub from: [SourceFilter; 2],
+    /// The same for their second paths.
+    pub path2_from: [SourceFilter; 2],
     /// Packets held for a missing one when a source has two paths.
     pub redundancy_window: usize,
     /// Where multicast groups of the udp sources are joined; unset: chosen by the system.
@@ -88,6 +92,14 @@ impl Settings {
                     settings.backup_path2 =
                         Some(InputSpec::parse(value, directory).ok_or_else(bad)?)
                 }
+                "primary_from" => settings.from[0] = SourceFilter::parse(value).ok_or_else(bad)?,
+                "backup_from" => settings.from[1] = SourceFilter::parse(value).ok_or_else(bad)?,
+                "primary_path2_from" => {
+                    settings.path2_from[0] = SourceFilter::parse(value).ok_or_else(bad)?
+                }
+                "backup_path2_from" => {
+                    settings.path2_from[1] = SourceFilter::parse(value).ok_or_else(bad)?
+                }
                 "redundancy_window" => {
                     settings.redundancy_window =
                         value.parse().ok().filter(|n| *n <= 64).ok_or_else(bad)?
@@ -136,6 +148,25 @@ impl Settings {
                 return Err(format!(
                     "{name}_path2 needs a udp or tcp {name} and {name}_path2"
                 ));
+            }
+        }
+        // A filter that filters nothing would look like protection: it needs a network input.
+        for (name, filter, spec) in [
+            ("primary_from", &settings.from[0], &settings.primary),
+            ("backup_from", &settings.from[1], &settings.backup),
+            (
+                "primary_path2_from",
+                &settings.path2_from[0],
+                &settings.primary_path2,
+            ),
+            (
+                "backup_path2_from",
+                &settings.path2_from[1],
+                &settings.backup_path2,
+            ),
+        ] {
+            if filter.is_set() && !network(spec) {
+                return Err(format!("{name} needs a udp or tcp input"));
             }
         }
         if settings.output_udp2.is_some() && settings.output_udp.is_none() {
@@ -288,10 +319,11 @@ impl Service {
         let mut arrived: [Vec<Vec<u8>>; 2] = [Vec::new(), Vec::new()];
         for (index, input) in self.inputs.iter_mut().enumerate() {
             let Some(input) = input else { continue };
-            input.poll(now_ms, &mut arrived[index]);
+            input.poll_from(now_ms, &mut self.settings.from[index], &mut arrived[index]);
             if let Some(dual) = &mut self.dual[index] {
                 let mut other = Vec::new();
-                dual.second.poll(now_ms, &mut other);
+                let filter = &mut self.settings.path2_from[index];
+                dual.second.poll_from(now_ms, filter, &mut other);
                 arrived[index] = dual.join(std::mem::take(&mut arrived[index]), other);
             } else {
                 for packet in arrived[index].iter().filter(|p| af::is_sound(p)) {
@@ -410,7 +442,13 @@ impl Service {
             .filter(|(index, _)| self.inputs[*index].is_some())
             .map(|(index, name)| {
                 let c = self.counters[index];
-                let (s, paths) = self.numbering(index);
+                let (s, mut paths) = self.numbering(index);
+                // Only with a filter, so the status without one stays as it was.
+                let filters = [&self.settings.from[index], &self.settings.path2_from[index]];
+                if filters.iter().any(|f| f.is_set()) {
+                    let refused: u64 = filters.iter().map(|f| f.refused).sum();
+                    paths.push_str(&format!(",\"refused\":{refused}"));
+                }
                 format!(
                     "{{\"input\":\"{name}\",\"health\":\"{:?}\",\"good\":{},\"damaged\":{},\"blank\":{},\"lost\":{},\"duplicated\":{},\"reordered\":{},\"restarts\":{}{paths}}}",
                     self.health[index], c.good, c.damaged, c.blank, s.lost, s.duplicated, s.reordered, s.restarts
@@ -650,6 +688,73 @@ mod tests {
         service.tick(0);
         let status = service.status();
         assert!(status.contains("\"good\":5"), "{status}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_source_filter_is_off_unless_set_and_is_checked() {
+        let base = Path::new("base");
+        let off = Settings::parse("primary = udp:127.0.0.1:1", base).unwrap();
+        assert!(off.from.iter().chain(&off.path2_from).all(|f| !f.is_set()));
+        let on = "primary = udp:127.0.0.1:1\nbackup = tcp:127.0.0.1:2\nprimary_from = 192.0.2.1, ::1\nbackup_from = 192.0.2.2";
+        assert!(Settings::parse(on, base).unwrap().from[0].is_set());
+        for bad in [
+            "primary = udp:127.0.0.1:1\nprimary_from =",
+            "primary = udp:127.0.0.1:1\nprimary_from = host",
+            "primary = udp:127.0.0.1:1\nprimary_from = 192.0.2.1,",
+            "primary = udp:127.0.0.1:1\nprimary_from = 192.0.2.0/24",
+            "primary = udp:127.0.0.1:1\nprimary_from = ::1,::1,::1,::1,::1,::1,::1,::1,::1",
+            "primary = file:a\nprimary_from = 192.0.2.1",
+            "primary = udp:127.0.0.1:1\nbackup_from = 192.0.2.1",
+            "primary = udp:127.0.0.1:1\nprimary_path2_from = 192.0.2.1",
+        ] {
+            assert!(Settings::parse(bad, base).is_err(), "{bad}");
+        }
+    }
+
+    // Simulated sources over the loopback address: the primary admits it, the backup only another address.
+    #[test]
+    fn only_the_named_addresses_reach_a_udp_and_a_tcp_input() {
+        use std::io::Write;
+        let dir = directory("filter");
+        std::fs::write(dir.join("rules"), "recover_after_ms = 0\n").unwrap();
+        for (kind, primary, backup) in [("udp", 39477, 39478), ("tcp", 39479, 39480)] {
+            let text = format!(
+                "primary = {kind}:127.0.0.1:{primary}\nbackup = {kind}:127.0.0.1:{backup}\n\
+                 primary_from = 127.0.0.1\nbackup_from = 192.0.2.1\nrules_file = rules\n"
+            );
+            let mut service = Service::open(Settings::parse(&text, &dir).unwrap()).unwrap();
+            let source = UdpSocket::bind("127.0.0.1:0").unwrap();
+            let mut connections = Vec::new();
+            for port in [primary, backup] {
+                let to = format!("127.0.0.1:{port}");
+                if kind == "udp" {
+                    for i in 0..5u16 {
+                        source.send_to(&test_packet(i, &[1; 24]), &to).unwrap();
+                    }
+                } else {
+                    let mut stream = std::net::TcpStream::connect(&to).unwrap();
+                    for i in 0..5u16 {
+                        stream.write_all(&test_packet(i, &[1; 24])).unwrap();
+                    }
+                    connections.push(stream);
+                }
+            }
+            for step in 0..20u64 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                service.tick(step * 24);
+            }
+            let status = service.status();
+            let refused = if kind == "udp" { 5 } else { 1 };
+            assert!(
+                status.contains("\"good\":5") && status.contains("\"refused\":0"),
+                "{kind} {status}"
+            );
+            assert!(
+                status.contains("\"good\":0") && status.contains(&format!("\"refused\":{refused}")),
+                "{kind} {status}"
+            );
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

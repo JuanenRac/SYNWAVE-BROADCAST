@@ -36,6 +36,44 @@ impl InputSpec {
     }
 }
 
+/// Addresses a network input takes packets from. Empty (the default) takes them from anywhere. It is a filter and not
+/// an authentication: the sender address of a UDP datagram can be forged.
+#[derive(Debug, Clone, Default)]
+pub struct SourceFilter {
+    allowed: Vec<IpAddr>,
+    /// Datagrams and connections turned away.
+    pub refused: u64,
+}
+
+/// The most addresses one input may name.
+const MAX_SOURCES: usize = 8;
+
+impl SourceFilter {
+    /// One to eight numeric addresses separated by commas.
+    pub fn parse(value: &str) -> Option<SourceFilter> {
+        let allowed = value
+            .split(',')
+            .map(|one| one.trim().parse::<IpAddr>().ok().map(|a| a.to_canonical()))
+            .collect::<Option<Vec<_>>>()?;
+        (allowed.len() <= MAX_SOURCES).then_some(SourceFilter {
+            allowed,
+            refused: 0,
+        })
+    }
+
+    pub fn is_set(&self) -> bool {
+        !self.allowed.is_empty()
+    }
+
+    fn admits(&mut self, from: SocketAddr) -> bool {
+        let yes = !self.is_set() || self.allowed.contains(&from.ip().to_canonical());
+        if !yes {
+            self.refused += 1;
+        }
+        yes
+    }
+}
+
 pub enum Input {
     Udp(UdpSocket),
     Tcp {
@@ -82,12 +120,21 @@ impl Input {
 
     /// The packets that have arrived by `now_ms`, at most a few hundred in one call.
     pub fn poll(&mut self, now_ms: u64, out: &mut Vec<Vec<u8>>) {
+        self.poll_from(now_ms, &mut SourceFilter::default(), out);
+    }
+
+    /// The same, taking from the network only what comes from an address `filter` admits.
+    pub fn poll_from(&mut self, now_ms: u64, filter: &mut SourceFilter, out: &mut Vec<Vec<u8>>) {
         match self {
             Input::Udp(socket) => {
                 let mut buffer = vec![0u8; 65_536];
                 for _ in 0..256 {
-                    match socket.recv(&mut buffer) {
-                        Ok(size) => out.push(buffer[..size].to_vec()),
+                    match socket.recv_from(&mut buffer) {
+                        Ok((size, from)) => {
+                            if filter.admits(from) {
+                                out.push(buffer[..size].to_vec());
+                            }
+                        }
                         Err(_) => break,
                     }
                 }
@@ -97,11 +144,16 @@ impl Input {
                 client,
                 splitter,
             } => {
-                // a new connection replaces the old one, which may be half open
-                if let Ok((stream, _)) = listener.accept() {
-                    if stream.set_nonblocking(true).is_ok() {
+                // a new connection replaces the old one, which may be half open; one the filter refuses is closed
+                // and leaves the old one as it is
+                for _ in 0..16 {
+                    let Ok((stream, from)) = listener.accept() else {
+                        break;
+                    };
+                    if filter.admits(from) && stream.set_nonblocking(true).is_ok() {
                         *client = Some(stream);
                         splitter.reset();
+                        break;
                     }
                 }
                 let mut buffer = [0u8; 4096];

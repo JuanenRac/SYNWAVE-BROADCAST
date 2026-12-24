@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Technologies | Rust stable |
 | Cible | Linux sur le module de calcul |
 | Licence | GPL-3.0-or-later |
-| Tests | 38 (`cargo test`) |
+| Tests | 39 (`cargo test`) |
 
 ## 📡 De quoi il s'agit
 
@@ -63,7 +63,7 @@ Il coordonne le serveur et la chaîne de signal par des contrats. Il ne génère
 
 ## 🔧 Ce qui existe aujourd'hui
 
-Une bibliothèque Rust qui surveille les entrées principale et de secours d'un service (trames périmées, muettes ou abîmées, temps de rétablissement), choisit la principale, bascule sur le secours et reste silencieuse quand aucune n'est saine, et un service qui la relie à des entrées et sorties EDI, avec des tests sur ordinateur. Ni reliée au serveur ni essayée sur du matériel. Une source peut aussi arriver par deux chemins réseau, réunis paquet par paquet, avec des statistiques de pertes ; essayé seulement sur ordinateur et par l'adresse de bouclage.
+Une bibliothèque Rust qui surveille les entrées principale et de secours d'un service (trames périmées, muettes ou abîmées, temps de rétablissement), choisit la principale, bascule sur le secours et reste silencieuse quand aucune n'est saine, et un service qui la relie à des entrées et sorties EDI, avec des tests sur ordinateur. Ni reliée au serveur ni essayée sur du matériel. Une source peut aussi arriver par deux chemins réseau, réunis paquet par paquet, avec des statistiques de pertes ; essayé seulement sur ordinateur et par l'adresse de bouclage. Une source `udp` à une adresse multicast IPv4 est reçue en rejoignant le groupe ; essayé seulement avec une source simulée par l'adresse de bouclage.
 
 ## 📊 État du projet
 

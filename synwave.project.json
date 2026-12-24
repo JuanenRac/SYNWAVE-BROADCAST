@@ -18,5 +18,5 @@
   "parent": "SYNWAVE-CORE",
   "native_version": "0.0.1",
   "build": "cargo test",
-  "notes": "Repository skeleton. Selection of primary, backup or silence from the health of the sources; tests. Nothing has run on SYNWAVE hardware."
+  "notes": "Supervises primary and backup inputs, chooses the source or silence, joins two network paths and connects to EDI inputs and outputs; tried with host tests, not on equipment. Nothing has run on SYNWAVE hardware."
 }

@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnologie | Rust stable |
 | Destinazione | Linux sul modulo di calcolo |
 | Licenza | GPL-3.0-or-later |
-| Test | 38 (`cargo test`) |
+| Test | 39 (`cargo test`) |
 
 ## 📡 Che cos'è
 
@@ -63,7 +63,7 @@ Coordina il server e la catena del segnale tramite contratti. Non genera campion
 
 ## 🔧 Cosa c'è oggi
 
-Un crate Rust che sorveglia gli ingressi principale e di riserva di un servizio (trame ferme, mute o danneggiate, tempo di ripristino), sceglie il principale, passa alla riserva e resta muto quando nessuno è sano, e un servizio che lo collega a ingressi e uscite EDI, con test su computer. Non collegato al server né provato su apparati. Una sorgente può anche arrivare da due percorsi di rete, riuniti pacchetto per pacchetto, con statistiche di perdita; provato solo su computer e sull'indirizzo di loopback.
+Un crate Rust che sorveglia gli ingressi principale e di riserva di un servizio (trame ferme, mute o danneggiate, tempo di ripristino), sceglie il principale, passa alla riserva e resta muto quando nessuno è sano, e un servizio che lo collega a ingressi e uscite EDI, con test su computer. Non collegato al server né provato su apparati. Una sorgente può anche arrivare da due percorsi di rete, riuniti pacchetto per pacchetto, con statistiche di perdita; provato solo su computer e sull'indirizzo di loopback. Una sorgente `udp` su un indirizzo multicast IPv4 viene ricevuta unendosi al gruppo; provato solo con una sorgente simulata sull'indirizzo di loopback.
 
 ## 📊 Stato del progetto
 

@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnologia | Rust stable |
 | Destino | Linux no módulo de computação |
 | Licença | GPL-3.0-or-later |
-| Testes | 39 (`cargo test`) |
+| Testes | 41 (`cargo test`) |
 
 ## 📡 O que é
 
@@ -63,7 +63,7 @@ Coordena o servidor e a cadeia de sinal através de contratos. Não gera amostra
 
 ## 🔧 O que existe hoje
 
-Um crate Rust que vigia as entradas principal e de reserva de um serviço (tramas paradas, em silêncio ou danificadas, tempo de recuperação), escolhe a principal, passa à reserva e mantém silêncio quando nenhuma está saudável, e um serviço que o liga a entradas e saídas EDI, com testes no computador. Não está ligado ao servidor nem experimentado em equipamento. Uma fonte pode ainda chegar por dois caminhos de rede, reunidos pacote a pacote, com estatísticas de perdas; experimentado apenas no computador e no endereço de loopback. Uma fonte `udp` num endereço multicast IPv4 é recebida aderindo ao grupo; experimentado apenas com uma fonte simulada no endereço de loopback.
+Um crate Rust que vigia as entradas principal e de reserva de um serviço (tramas paradas, em silêncio ou danificadas, tempo de recuperação), escolhe a principal, passa à reserva e mantém silêncio quando nenhuma está saudável, e um serviço que o liga a entradas e saídas EDI, com testes no computador. Não está ligado ao servidor nem experimentado em equipamento. Uma fonte pode ainda chegar por dois caminhos de rede, reunidos pacote a pacote, com estatísticas de perdas; experimentado apenas no computador e no endereço de loopback. Uma fonte `udp` num endereço multicast IPv4 é recebida aderindo ao grupo; experimentado apenas com uma fonte simulada no endereço de loopback. Uma entrada `udp` ou `tcp` pode ser limitada aos endereços de origem indicados (desligado se não for configurado; é um filtro, não uma autenticação).
 
 ## 📊 Estado do projeto
 

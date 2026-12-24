@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Filter of the `udp` and `tcp` inputs by sender address (`primary_from`, `backup_from`, `primary_path2_from`, `backup_path2_from`), off unless set; the status counts what was refused. Tried over the loopback address only; nothing tried on real hardware.
+- The example settings had line breaks written as `\n` inside their comments.
 - README (eight languages) and architecture page: multicast `udp` sources, and the number of automated tests of the CI.
 - A `udp` source at an IPv4 multicast address is received by joining the group, on the interface named by `multicast_interface`. Tried with a simulated source over the loopback address only.
 - The project manifest and the texts of the README files (eight languages) describe what the repository does today in place of calling it a skeleton.

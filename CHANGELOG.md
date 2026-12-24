@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- A `udp` source at an IPv4 multicast address is received by joining the group, on the interface named by `multicast_interface`. Tried with a simulated source over the loopback address only.
 - The project manifest and the texts of the README files (eight languages) describe what the repository does today in place of calling it a skeleton.
 - README (eight languages): the quick facts give the number of automated tests. The list of repositories includes SYNWAVE-IOS.
 

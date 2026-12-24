@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 
 use crate::af::Splitter;
@@ -16,7 +16,7 @@ use crate::af::Splitter;
 /// Where the packets of one input come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputSpec {
-    /// EDI in UDP datagrams (AF packets, without PFT).
+    /// EDI in UDP datagrams (AF packets, without PFT). An IPv4 multicast address is joined as a group.
     Udp(SocketAddr),
     /// EDI over TCP; the service listens and the source connects.
     Tcp(SocketAddr),
@@ -52,9 +52,14 @@ pub enum Input {
 
 impl Input {
     pub fn open(spec: &InputSpec) -> Result<Input, String> {
+        Input::open_on(spec, Ipv4Addr::UNSPECIFIED)
+    }
+
+    /// `interface` is the address a multicast group is joined on (unspecified: chosen by the system).
+    pub fn open_on(spec: &InputSpec, interface: Ipv4Addr) -> Result<Input, String> {
         match spec {
             InputSpec::Udp(address) => {
-                let socket = UdpSocket::bind(address).map_err(|e| format!("{address}: {e}"))?;
+                let socket = udp_receiver(*address, interface)?;
                 socket.set_nonblocking(true).map_err(|e| e.to_string())?;
                 Ok(Input::Udp(socket))
             }
@@ -128,6 +133,25 @@ impl Input {
             }
         }
     }
+}
+
+fn udp_receiver(address: SocketAddr, interface: Ipv4Addr) -> Result<UdpSocket, String> {
+    let failed = |e: std::io::Error| format!("{address}: {e}");
+    let group = match address.ip() {
+        IpAddr::V4(ip) if ip.is_multicast() => ip,
+        _ => return UdpSocket::bind(address).map_err(failed),
+    };
+    // Windows does not bind to a group address.
+    let local = if cfg!(windows) {
+        SocketAddr::from((Ipv4Addr::UNSPECIFIED, address.port()))
+    } else {
+        address
+    };
+    let socket = UdpSocket::bind(local).map_err(failed)?;
+    socket
+        .join_multicast_v4(&group, &interface)
+        .map_err(failed)?;
+    Ok(socket)
 }
 
 /// The AF packets of a file; an error when it holds none.

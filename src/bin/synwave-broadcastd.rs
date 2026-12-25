@@ -8,28 +8,10 @@
 
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use synwave_broadcast::service::{Service, Settings};
-
-static STOP: AtomicBool = AtomicBool::new(false);
-
-extern "C" fn request_stop(_: i32) {
-    STOP.store(true, Ordering::SeqCst);
-}
-
-// The C library of every target has `signal`; 2 is SIGINT and 15 is SIGTERM.
-fn catch_signals() {
-    extern "C" {
-        fn signal(number: i32, handler: extern "C" fn(i32)) -> usize;
-    }
-    // SAFETY: the handler only stores into an atomic, which is safe inside a signal handler.
-    unsafe {
-        signal(2, request_stop);
-        signal(15, request_stop);
-    }
-}
+use synwave_broadcast::signals;
 
 fn run() -> Result<(), String> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -47,10 +29,10 @@ fn run() -> Result<(), String> {
     }
     let interval = Duration::from_millis(settings.status_interval_ms);
     let mut service = Service::open(settings)?;
-    catch_signals();
+    signals::catch();
     let start = Instant::now();
     let mut report = start;
-    while !STOP.load(Ordering::SeqCst) {
+    while !signals::stopping() {
         service.tick(start.elapsed().as_millis() as u64);
         if Instant::now() >= report {
             report = Instant::now() + interval;

@@ -1,5 +1,7 @@
 # Running the supervision and switching service
 
+FM measurements and the UECP input are another program, `synwave-fm`: see [FM.md](FM.md).
+
 `synwave-broadcastd` takes the EDI of a primary and a backup source, supervises both and hands on the packets of the one on air. It is a tool for a laboratory: nothing is transmitted, and it has not been used with equipment of others.
 
 ```sh

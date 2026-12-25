@@ -260,10 +260,17 @@ impl Service {
             }
         }
         let emergency = match &settings.emergency_file {
-            Some(path) => read_packets(path)?
-                .into_iter()
-                .filter(|p| af::is_sound(p))
-                .collect(),
+            Some(path) => {
+                let sound: Vec<_> = read_packets(path)?
+                    .into_iter()
+                    .filter(|p| af::is_sound(p))
+                    .collect();
+                // Found at the start, not on the day both sources fail.
+                if sound.is_empty() {
+                    return Err(format!("{}: no sound EDI packet in it", path.display()));
+                }
+                sound
+            }
             None => Vec::new(),
         };
         let mut dual = [None, None];
@@ -408,7 +415,7 @@ impl Service {
         }
     }
 
-    // Once a second. No file means automatic; an unknown word keeps what was chosen before.
+    // Once a second. No file means automatic; an unknown word, or a file that cannot be read, keeps what was chosen before.
     fn read_control(&mut self, now_ms: u64) {
         let Some(path) = &self.settings.control_file else {
             return;
@@ -420,7 +427,15 @@ impl Service {
             return;
         }
         self.control_read_ms = Some(now_ms);
-        let word = std::fs::read_to_string(path).unwrap_or_else(|_| "auto".to_string());
+        let word = match std::fs::read_to_string(path) {
+            Ok(word) => word,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => "auto".to_string(),
+            // A forced silence must not end because the file was busy.
+            Err(_) => {
+                self.errors += 1;
+                return;
+            }
+        };
         match word.trim() {
             "auto" => self.supervisor.force(None),
             "primary" => self.supervisor.force(Some(Source::Primary)),
@@ -755,6 +770,37 @@ mod tests {
                 "{kind} {status}"
             );
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_forced_choice_stays_while_the_control_file_cannot_be_read() {
+        let dir = directory("control");
+        save(&dir.join("good.edi"), 7);
+        std::fs::write(dir.join("rules"), "recover_after_ms = 0\n").unwrap();
+        std::fs::write(dir.join("control"), "silence\n").unwrap();
+        let text = "primary = file:good.edi\nrules_file = rules\ncontrol_file = control\n";
+        let mut service = Service::open(Settings::parse(text, &dir).unwrap()).unwrap();
+        service.tick(0);
+        // Bytes that are not text cannot be read as a word.
+        std::fs::write(dir.join("control"), [0xFFu8, 0xFE]).unwrap();
+        service.tick(2000);
+        assert_eq!(service.on_air(), Source::Silence);
+        std::fs::remove_file(dir.join("control")).unwrap();
+        service.tick(4000);
+        assert_eq!(service.on_air(), Source::Primary);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_emergency_file_without_a_sound_packet_is_refused_at_the_start() {
+        let dir = directory("emergency");
+        save(&dir.join("good.edi"), 7);
+        let mut damaged = test_packet(0, &[1; 24]);
+        damaged[20] ^= 1;
+        std::fs::write(dir.join("damaged.edi"), damaged).unwrap();
+        let text = "primary = file:good.edi\nemergency_file = damaged.edi\n";
+        assert!(Service::open(Settings::parse(text, &dir).unwrap()).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

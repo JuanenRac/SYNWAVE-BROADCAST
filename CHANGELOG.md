@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.2] - Multicast sources and a filter by sender address
+
 - CI: a push starts the workflow only on `main`, so a pull request is checked once.
 - Filter of the `udp` and `tcp` inputs by sender address (`primary_from`, `backup_from`, `primary_path2_from`, `backup_path2_from`), off unless set; the status counts what was refused. Tried over the loopback address only; nothing tried on real hardware.
 - The example settings had line breaks written as `\n` inside their comments.

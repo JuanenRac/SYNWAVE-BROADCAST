@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- FM measurements of a multiplex signal (`synwave-fm`, `src/mpx.rs`): peak deviation and time above 75 kHz, modulation power over 60 seconds, pilot level and frequency, level of each stereo channel, and the RDS carrier, block counts and data (PI, name, radio text, type, flags). Off unless switched on; on a built-in simulator or on a file of samples, not compared with an instrument. See `docs/FM.md`.
+- UECP input (`src/uecp.rs`) that changes the RDS data by TCP or UDP, from named addresses only. Off unless switched on; tried with frames written after the specification, not with an automation system.
+- Fixed: a forced choice of source is kept while the control file cannot be read, and an emergency file without a sound EDI packet is refused at start instead of sending nothing when both sources fail.
 - CI: the CodeQL actions are updated to their current revision.
 
 ## [0.0.2] - Multicast sources and a filter by sender address

@@ -65,7 +65,7 @@ impl SourceFilter {
         !self.allowed.is_empty()
     }
 
-    fn admits(&mut self, from: SocketAddr) -> bool {
+    pub(crate) fn admits(&mut self, from: SocketAddr) -> bool {
         let yes = !self.is_set() || self.allowed.contains(&from.ip().to_canonical());
         if !yes {
             self.refused += 1;

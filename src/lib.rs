@@ -6,12 +6,18 @@
 //! Which source of a service goes on air.
 
 pub mod af;
+pub mod fm;
 pub mod link;
+pub mod mpx;
+pub mod mpx_sim;
+pub mod rds;
 pub mod service;
+pub mod signals;
 pub mod supervision;
 pub mod transport;
 #[cfg(test)]
 mod transport_limits;
+pub mod uecp;
 
 /// What is known about a source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

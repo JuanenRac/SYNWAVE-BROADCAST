@@ -78,6 +78,14 @@ pub struct Receiver {
 }
 
 impl Receiver {
+    /// A receiver that answers to these addresses only.
+    pub fn answering_to(accept: Addresses) -> Receiver {
+        Receiver {
+            accept,
+            ..Receiver::default()
+        }
+    }
+
     /// Takes bytes as they arrive. A frame is applied whole or not at all.
     pub fn push(&mut self, bytes: &[u8], data: &mut Data) {
         for &byte in bytes {

@@ -240,10 +240,7 @@ impl Service {
         };
         Ok(Service {
             rds: settings.rds.clone(),
-            receiver: Receiver {
-                accept: settings.uecp_accept.clone(),
-                ..Receiver::default()
-            },
+            receiver: Receiver::answering_to(settings.uecp_accept.clone()),
             settings,
             measure,
             link,

@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- UECP frames can be filtered by site and encoder address (`uecp_site`, `uecp_encoder`), off unless set: every address is taken. The status counts the frames of another address. Tried with frames written after the specification.
+- The FM status gives the measured figures under the names of the FM telemetry, as SYNWAVE-RF-ANALYZER does, so that both can be compared: `deviation_peak_hz`, `power_dbr`, `pilot_deviation_hz`, `pilot_frequency_hz`, `rds_deviation_hz` (they replace `peak_hz`, `pilot_hz` and `rds_hz`) and `ms` in the RDS data (it replaces `music`). `rds_deviation_hz` is `null` without RDS blocks.
 - FM measurements of a multiplex signal (`synwave-fm`, `src/mpx.rs`): peak deviation and time above 75 kHz, modulation power over 60 seconds, pilot level and frequency, level of each stereo channel, and the RDS carrier, block counts and data (PI, name, radio text, type, flags). Off unless switched on; on a built-in simulator or on a file of samples, not compared with an instrument. See `docs/FM.md`.
 - UECP input (`src/uecp.rs`) that changes the RDS data by TCP or UDP, from named addresses only. Off unless switched on; tried with frames written after the specification, not with an automation system.
 - Fixed: a forced choice of source is kept while the control file cannot be read, and an emergency file without a sound EDI packet is refused at start instead of sending nothing when both sources fail.

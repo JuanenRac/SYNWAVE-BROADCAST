@@ -15,7 +15,7 @@ use crate::mpx::{self, Analyzer, Report};
 use crate::mpx_sim::{Generator, Signal};
 use crate::rds;
 use crate::transport::SourceFilter;
-use crate::uecp::Receiver;
+use crate::uecp::{Addresses, Receiver, ENCODER_MAX, SITE_MAX};
 
 /// Longest file of samples read, in bytes.
 const FILE_MAX: u64 = 256 << 20;
@@ -42,6 +42,8 @@ pub struct Settings {
     pub sample_rate: u32,
     pub uecp: Option<Listen>,
     pub uecp_from: SourceFilter,
+    /// The site and encoder addresses of UECP that are answered to; empty: every one.
+    pub uecp_accept: Addresses,
     /// What the RDS holds at the start.
     pub rds: rds::Data,
     pub status_file: Option<PathBuf>,
@@ -56,6 +58,7 @@ impl Settings {
             sample_rate: 192_000,
             uecp: None,
             uecp_from: SourceFilter::default(),
+            uecp_accept: Addresses::default(),
             rds: rds::Data {
                 ps: *b"SYNWAVE ",
                 music: true,
@@ -122,6 +125,13 @@ impl Settings {
                     })
                 }
                 "uecp_from" => settings.uecp_from = SourceFilter::parse(value).ok_or_else(bad)?,
+                "uecp_site" => {
+                    settings.uecp_accept.sites = Addresses::list(value, SITE_MAX).ok_or_else(bad)?
+                }
+                "uecp_encoder" => {
+                    settings.uecp_accept.encoders =
+                        Addresses::list(value, ENCODER_MAX).ok_or_else(bad)?
+                }
                 "rds_pi" => {
                     settings.rds.pi = Some(
                         (value.len() == 4 && value.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -230,10 +240,10 @@ impl Service {
         };
         Ok(Service {
             rds: settings.rds.clone(),
+            receiver: Receiver::answering_to(settings.uecp_accept.clone()),
             settings,
             measure,
             link,
-            receiver: Receiver::default(),
             last_ms: None,
         })
     }
@@ -316,8 +326,12 @@ impl Service {
         let uecp = if self.link.is_some() {
             let c = self.receiver.counters;
             format!(
-                "{{\"accepted\":{},\"rejected\":{},\"ignored\":{},\"refused\":{}}}",
-                c.accepted, c.rejected, c.ignored, self.settings.uecp_from.refused
+                "{{\"accepted\":{},\"rejected\":{},\"ignored\":{},\"other_address\":{},\"refused\":{}}}",
+                c.accepted,
+                c.rejected,
+                c.ignored,
+                c.other_address,
+                self.settings.uecp_from.refused
             )
         } else {
             "null".to_string()
@@ -367,7 +381,7 @@ fn rds_json(data: &rds::Data) -> String {
         .pi
         .map_or("null".to_string(), |pi| format!("\"{pi:04X}\""));
     format!(
-        "{{\"pi\":{pi},\"ps\":{},\"rt\":{},\"pty\":{},\"ptyn\":{},\"tp\":{},\"ta\":{},\"music\":{},\"di\":{}}}",
+        "{{\"pi\":{pi},\"ps\":{},\"rt\":{},\"pty\":{},\"ptyn\":{},\"tp\":{},\"ta\":{},\"ms\":{},\"di\":{}}}",
         quoted(&rds::text(&data.ps)),
         quoted(&rds::text(&data.rt)),
         data.pty,
@@ -381,18 +395,18 @@ fn rds_json(data: &rds::Data) -> String {
 
 fn report_json(r: &Report) -> String {
     format!(
-        "{{\"peak_hz\":{},\"limit_hz\":{},\"over_limit_ms\":{},\"power_dbr\":{},\"window_s\":{},\"stereo\":{},\"pilot_hz\":{},\"pilot_frequency_hz\":{},\"left_db\":{},\"right_db\":{},\"rds_hz\":{},\"rds_synchronised\":{},\"rds_blocks_good\":{},\"rds_blocks_bad\":{},\"rds\":{}}}",
-        number(Some(r.peak_hz)),
+        "{{\"deviation_peak_hz\":{},\"limit_hz\":{},\"over_limit_ms\":{},\"power_dbr\":{},\"window_s\":{},\"stereo\":{},\"pilot_deviation_hz\":{},\"pilot_frequency_hz\":{},\"left_db\":{},\"right_db\":{},\"rds_deviation_hz\":{},\"rds_synchronised\":{},\"rds_blocks_good\":{},\"rds_blocks_bad\":{},\"rds\":{}}}",
+        number(Some(r.deviation_peak_hz)),
         mpx::DEVIATION_LIMIT_HZ,
         number(Some(r.over_limit_ms)),
         number(r.power_dbr),
         number(Some(r.window_s)),
         r.stereo,
-        number(Some(r.pilot_hz)),
+        number(Some(r.pilot_deviation_hz)),
         number(r.pilot_frequency_hz),
         number(r.left_db),
         number(r.right_db),
-        number(Some(r.rds_hz)),
+        number(r.rds_deviation_hz),
         r.rds_synchronised,
         r.rds_blocks_good,
         r.rds_blocks_bad,
@@ -436,6 +450,10 @@ mod tests {
             "sample_rate = 48000",
             "uecp = on",
             "uecp = on\nuecp_listen = udp:127.0.0.1:1",
+            "uecp_site = 0",
+            "uecp_site = 1024",
+            "uecp_encoder = 64",
+            "uecp_encoder =",
             "uecp_listen = serial:/dev/ttyS0",
             "rds_pi = 12",
             "rds_pi = +12a",
@@ -465,9 +483,44 @@ mod tests {
         assert!(status.contains("\"origin\":\"SIMULATED\""), "{status}");
         assert!(status.contains("\"accepted\":1"), "{status}");
         assert!(status.contains("\"rds_synchronised\":true"), "{status}");
+        // The names and units of the `mpx` and `rds` objects of the FM telemetry, as SYNWAVE-RF-ANALYZER gives them.
+        for name in [
+            "deviation_peak_hz",
+            "power_dbr",
+            "pilot_deviation_hz",
+            "pilot_frequency_hz",
+            "rds_deviation_hz",
+        ] {
+            assert!(status.contains(&format!("\"{name}\":")), "{name} {status}");
+        }
+        assert!(!status.contains("\"rds_deviation_hz\":null"), "{status}");
+        assert!(status.contains("\"ms\":true"), "{status}");
         assert_eq!(
             status.matches("\"ps\":\"ON \\\"AIR\\\"\"").count(),
             2,
+            "{status}"
+        );
+    }
+
+    #[test]
+    fn only_the_named_site_and_encoder_change_the_data() {
+        let text = "uecp = on\nuecp_listen = udp:127.0.0.1:39493\nuecp_from = 127.0.0.1\nuecp_site = 5\nuecp_encoder = 2";
+        let mut service = Service::open(Settings::parse(text, Path::new("b")).unwrap()).unwrap();
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        for (address, pi) in [(5 << 6 | 2, 0x11), (6 << 6 | 2, 0x22)] {
+            sender
+                .send_to(
+                    &uecp::frame(address, 0, &[1, 0, 0, 0, pi]),
+                    "127.0.0.1:39493",
+                )
+                .unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        service.tick(0);
+        assert_eq!(service.rds.pi, Some(0x11));
+        let status = service.status();
+        assert!(
+            status.contains("\"accepted\":1") && status.contains("\"other_address\":1"),
             "{status}"
         );
     }
@@ -497,7 +550,8 @@ mod tests {
             "{status}"
         );
         assert!(
-            status.contains("\"origin\":\"FILE\"") && status.contains("\"peak_hz\":37500"),
+            status.contains("\"origin\":\"FILE\"")
+                && status.contains("\"deviation_peak_hz\":37500"),
             "{status}"
         );
         std::fs::write(dir.join("short.raw"), [0u8; 3]).unwrap();

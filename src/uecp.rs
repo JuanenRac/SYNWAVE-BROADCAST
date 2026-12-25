@@ -5,7 +5,8 @@
 // =============================================================================
 //! The input of UECP (SPB 490), the protocol studio automation uses to change the RDS data. A frame starts with 0xFE and
 //! ends with 0xFF, with the bytes 0xFD to 0xFF inside sent as two. Only RDS fields are written: nothing here can touch a
-//! frequency, a level or the transmitter. The protocol has no authentication: the service takes it only from named
+//! frequency, a level or the transmitter. A frame carries a site address (10 bits) and an encoder address (6 bits); the
+//! receiver can be told which ones are its own, and 0 in a frame means all of them. The protocol has no authentication: the service takes it only from named
 //! addresses. Tried against frames written after the specification, not against an automation system.
 
 use crate::af::crc16;
@@ -25,6 +26,45 @@ pub struct Counters {
     pub rejected: u64,
     /// Elements for another data set or programme service, or known and not applied (alternative frequencies).
     pub ignored: u64,
+    /// Sound frames for another site or encoder; none of their elements is applied.
+    pub other_address: u64,
+}
+
+/// Highest site address (10 bits) and encoder address (6 bits).
+pub const SITE_MAX: u16 = 1023;
+pub const ENCODER_MAX: u16 = 63;
+
+/// The addresses a receiver answers to. An empty list takes every address, as when nothing is set.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Addresses {
+    pub sites: Vec<u16>,
+    pub encoders: Vec<u16>,
+}
+
+impl Addresses {
+    /// Reads up to eight numbers from 1 to `most`, separated by commas or spaces.
+    pub fn list(value: &str, most: u16) -> Option<Vec<u16>> {
+        let mut out = Vec::new();
+        for part in value
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|p| !p.is_empty())
+        {
+            let digits = part.bytes().all(|b| b.is_ascii_digit());
+            let number = part.parse().ok().filter(|n| (1..=most).contains(n))?;
+            if !digits || out.len() == 8 || out.contains(&number) {
+                return None;
+            }
+            out.push(number);
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// Whether a frame of this address is for the receiver; 0 means all sites or all encoders.
+    pub fn admits(&self, address: u16) -> bool {
+        let mine =
+            |list: &[u16], value: u16| list.is_empty() || value == 0 || list.contains(&value);
+        mine(&self.sites, address >> 6) && mine(&self.encoders, address & ENCODER_MAX)
+    }
 }
 
 /// Cuts a stream into frames and applies them.
@@ -33,10 +73,19 @@ pub struct Receiver {
     frame: Vec<u8>,
     inside: bool,
     escaped: bool,
+    pub accept: Addresses,
     pub counters: Counters,
 }
 
 impl Receiver {
+    /// A receiver that answers to these addresses only.
+    pub fn answering_to(accept: Addresses) -> Receiver {
+        Receiver {
+            accept,
+            ..Receiver::default()
+        }
+    }
+
     /// Takes bytes as they arrive. A frame is applied whole or not at all.
     pub fn push(&mut self, bytes: &[u8], data: &mut Data) {
         for &byte in bytes {
@@ -90,6 +139,10 @@ impl Receiver {
         let end = frame.len() - 2;
         if crc16(&frame[..end]).to_be_bytes() != frame[end..] {
             return false;
+        }
+        if !self.accept.admits(u16::from_be_bytes([frame[0], frame[1]])) {
+            self.counters.other_address += 1;
+            return true;
         }
         let mut next = data.clone();
         let mut ignored = 0;
@@ -257,6 +310,61 @@ mod tests {
         assert_eq!(data.pi, Some(0x2222));
         let c = receiver.counters;
         assert_eq!((c.accepted, c.ignored, c.rejected), (3, 2, 1));
+    }
+
+    #[test]
+    fn a_frame_for_another_site_or_encoder_is_counted_and_not_applied() {
+        let addressed =
+            |site: u16, encoder: u16| frame(site << 6 | encoder, 0, &[1, 0, 0, 0x12, 0x34]);
+        let taken = |accept: &Addresses, bytes: &[u8]| {
+            let mut receiver = Receiver {
+                accept: accept.clone(),
+                ..Receiver::default()
+            };
+            let mut data = Data::default();
+            receiver.push(bytes, &mut data);
+            let c = receiver.counters;
+            assert_eq!((c.accepted + c.other_address, c.rejected), (1, 0));
+            data.pi.is_some()
+        };
+        // Nothing set: every address.
+        assert!(taken(&Addresses::default(), &addressed(1023, 63)));
+        let mine = Addresses {
+            sites: vec![10, 1023],
+            encoders: vec![3],
+        };
+        for (site, encoder, expected) in [
+            (10, 3, true),
+            (1023, 3, true),
+            (0, 0, true),
+            (0, 3, true),
+            (10, 0, true),
+            (11, 3, false),
+            (10, 4, false),
+        ] {
+            assert_eq!(
+                taken(&mine, &addressed(site, encoder)),
+                expected,
+                "{site} {encoder}"
+            );
+        }
+        let site_only = Addresses {
+            sites: vec![10],
+            encoders: Vec::new(),
+        };
+        assert!(taken(&site_only, &addressed(10, 63)) && !taken(&site_only, &addressed(9, 63)));
+    }
+
+    #[test]
+    fn address_lists_are_checked() {
+        assert_eq!(
+            Addresses::list("1, 2 1023", SITE_MAX),
+            Some(vec![1, 2, 1023])
+        );
+        for bad in ["", "0", "1024", "+1", "a", "1,1", "1 2 3 4 5 6 7 8 9"] {
+            assert_eq!(Addresses::list(bad, SITE_MAX), None, "{bad}");
+        }
+        assert_eq!(Addresses::list("64", ENCODER_MAX), None);
     }
 
     #[test]

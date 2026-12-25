@@ -144,14 +144,19 @@ mod tests {
     fn the_figures_of_the_simulated_signal_are_measured() {
         let report = measure(Signal::default(), &data(), 2.0);
         assert!(report.stereo);
-        assert!((report.pilot_hz - 6_750.0).abs() < 100.0, "{report:?}");
+        assert!(
+            (report.pilot_deviation_hz - 6_750.0).abs() < 100.0,
+            "{report:?}"
+        );
         assert!(near(report.pilot_frequency_hz, 19_000.0, 0.2), "{report:?}");
         // 30 kHz and 15 kHz against 75 kHz.
         assert!(near(report.left_db, -7.96, 0.3), "{report:?}");
         assert!(near(report.right_db, -13.98, 0.3), "{report:?}");
-        assert!((report.rds_hz - 2_000.0).abs() < 200.0, "{report:?}");
+        assert!(near(report.rds_deviation_hz, 2_000.0, 200.0), "{report:?}");
+        // The same signal and figures as the comparison test of SYNWAVE-RF-ANALYZER.
+        assert!(near(report.power_dbr, 1.14, 0.1), "{report:?}");
         assert!(
-            report.peak_hz > 30_000.0 && report.peak_hz < 40_000.0,
+            report.deviation_peak_hz > 30_000.0 && report.deviation_peak_hz < 40_000.0,
             "{report:?}"
         );
         assert_eq!(report.over_limit_ms, 0.0);
@@ -200,7 +205,7 @@ mod tests {
         };
         let report = measure(signal, &rds::Data::default(), 0.2);
         assert!(
-            report.over_limit_ms > 100.0 && report.peak_hz > 89_000.0,
+            report.over_limit_ms > 100.0 && report.deviation_peak_hz > 89_000.0,
             "{report:?}"
         );
     }
@@ -211,7 +216,7 @@ mod tests {
         analyzer.push(&vec![f32::NAN; 192_000]);
         let report = analyzer.report();
         assert_eq!(
-            (report.peak_hz, report.power_dbr, report.stereo),
+            (report.deviation_peak_hz, report.power_dbr, report.stereo),
             (0.0, None, false)
         );
         assert!(Analyzer::new(48_000).is_err());

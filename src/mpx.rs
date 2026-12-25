@@ -88,19 +88,20 @@ struct Clock {
 /// The figures since the last report. `None`: not measured.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Report {
-    pub peak_hz: f64,
+    pub deviation_peak_hz: f64,
     /// Time above the limit of 75 kHz since the start.
     pub over_limit_ms: f64,
     pub power_dbr: Option<f64>,
     /// How much of the 60 seconds the power covers.
     pub window_s: f64,
     pub stereo: bool,
-    pub pilot_hz: f64,
+    pub pilot_deviation_hz: f64,
     pub pilot_frequency_hz: Option<f64>,
     /// Left and right in dB, 0 being a sine of 75 kHz of deviation; only with a pilot.
     pub left_db: Option<f64>,
     pub right_db: Option<f64>,
-    pub rds_hz: f64,
+    /// Peak deviation of the 57 kHz subcarrier; `None` without RDS blocks.
+    pub rds_deviation_hz: Option<f64>,
     pub rds_synchronised: bool,
     pub rds_blocks_good: u64,
     pub rds_blocks_bad: u64,
@@ -291,21 +292,18 @@ impl Analyzer {
             .map(|c| &c.reader);
         let reader = best.cloned().unwrap_or_default();
         let report = Report {
-            peak_hz: self.peak,
+            deviation_peak_hz: self.peak,
             over_limit_ms: self.over as f64 * 1000.0 / self.rate,
             power_dbr: power,
             window_s: self.blocks.len() as f64 / 10.0,
             stereo,
-            pilot_hz: pilot,
+            pilot_deviation_hz: pilot,
             pilot_frequency_hz: stereo.then_some(PILOT_HZ + self.offset),
             left_db: level(self.squares.0, self.squares.2),
             right_db: level(self.squares.1, self.squares.2),
             // The shaped bits are sines, so the peak is the root of twice the mean square.
-            rds_hz: if self.rds_square.1 > 0 {
-                (2.0 * self.rds_square.0 / self.rds_square.1 as f64).sqrt()
-            } else {
-                0.0
-            },
+            rds_deviation_hz: (reader.synchronised() && self.rds_square.1 > 0)
+                .then(|| (2.0 * self.rds_square.0 / self.rds_square.1 as f64).sqrt()),
             rds_synchronised: reader.synchronised(),
             rds_blocks_good: reader.good,
             rds_blocks_bad: reader.bad,

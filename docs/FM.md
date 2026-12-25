@@ -21,16 +21,33 @@ The status file is JSON, replaced in one step. `origin` is `SIMULATED` or `FILE`
 
 | Field of `mpx` | What it is |
 |---|---|
-| `peak_hz`, `limit_hz`, `over_limit_ms` | highest deviation since the last status, the limit of 75 kHz and the time above it since the start |
+| `deviation_peak_hz`, `limit_hz`, `over_limit_ms` | highest deviation since the last status, the limit of 75 kHz and the time above it since the start |
 | `power_dbr`, `window_s` | modulation power over the last 60 seconds or what there is of them; 0 dBr is a sine of 19 kHz of deviation (ITU-R BS.412) |
-| `stereo`, `pilot_hz`, `pilot_frequency_hz` | a pilot of 3 kHz or more says stereo |
+| `stereo`, `pilot_deviation_hz`, `pilot_frequency_hz` | peak deviation and frequency of the pilot; 3 kHz or more says stereo |
 | `left_db`, `right_db` | level of each channel as it is in the signal (with its pre-emphasis), 0 dB being 75 kHz; only with a pilot |
-| `rds_hz`, `rds_synchronised`, `rds_blocks_good`, `rds_blocks_bad` | the carrier at 57 kHz and its blocks |
-| `rds` | what was read: `pi`, `ps`, `rt`, `pty`, `tp`, `ta`, `music`, `di` |
+| `rds_deviation_hz`, `rds_synchronised`, `rds_blocks_good`, `rds_blocks_bad` | peak deviation of the carrier at 57 kHz (`null` without blocks) and its blocks |
+| `rds` | what was read: `pi`, `ps`, `rt`, `pty`, `tp`, `ta`, `ms`, `di` |
 
-`rds_set` is what the settings and UECP asked for. `uecp` counts frames `accepted`, `rejected`, elements `ignored` and senders `refused`.
+`rds_set` is what the settings and UECP asked for. `uecp` counts frames `accepted`, `rejected`, frames for an `other_address`, elements `ignored`
+and senders `refused`.
 RDS groups 0A and 2A are read; `ptyn` is taken by UECP and is not sent or read on the signal. The bit clock is taken from the pilot, so a
 signal without pilot gives no RDS.
+
+## Comparing with what is received
+
+`synwave-fm` says what is generated; SYNWAVE-RF-ANALYZER says what it receives. Both give these figures under the same names and in the same units, the
+ones of the `mpx` object of the FM telemetry (`fm-telemetry.schema.json` of SYNWAVE-CORE):
+
+| Name | Unit | Here | In the analyzer |
+|---|---|---|---|
+| `deviation_peak_hz` | Hz, peak | since the last status | in the latest block |
+| `power_dbr` | dBr, ITU-R BS.412 | over up to 60 s (`window_s`) | over the measured blocks of up to 60 s (`bs412.covered_s`) |
+| `pilot_deviation_hz` | Hz, peak | pilot loop | correlation at 19 kHz |
+| `pilot_frequency_hz` | Hz | on the sample rate of the signal | on the clock of the receiver |
+| `rds_deviation_hz` | Hz, peak | mean of the demodulated envelope | 99.9 % of the envelope, noise of its band included |
+
+The `rds` object uses the names of the telemetry too (`pi`, `ps`, `rt`, `pty`, `tp`, `ta`, `ms`). A received figure also carries what the transmitter and
+the receiver add; no tolerance between the two is declared.
 
 The figures are a method of this project checked against its own simulator. They have not been compared with a measuring instrument.
 
@@ -44,5 +61,9 @@ one with a bad length or check word, or with an element not known, is refused an
 |---|---|
 | PI, PS, TA and TP, DI, music and speech, PTY, radio text, PTYN | 0x01, 0x02, 0x03, 0x04, 0x05, 0x07, 0x0A, 0x3E |
 
-Only data set 0 and programme service 0 are applied; other ones and the alternative frequencies (0x13) are counted as ignored. Every frame is
-taken whatever its encoder address, and no answer is sent back. It has not been tried with an automation system.
+Only data set 0 and programme service 0 are applied; other ones and the alternative frequencies (0x13) are counted as ignored. No answer is sent
+back. It has not been tried with an automation system.
+
+Every frame has a site address (1 to 1023) and an encoder address (1 to 63). As it comes, frames of every address are taken. `uecp_site` and
+`uecp_encoder` (up to eight numbers each, set one, both or none) name the own ones: a sound frame for another site or encoder changes nothing and is
+counted as `other_address`. The address 0 of a frame means all sites or all encoders and is always taken.

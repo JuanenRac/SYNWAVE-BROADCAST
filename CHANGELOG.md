@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.4] - Installable package for the compute module
+
 - Package build (started by hand) with `synwave-fm` and `synwave-broadcastd` for ARM64, to be signed and installed by the install command of SYNWAVE-OS.
 
 ## [0.0.3] - Emergency warning on FM and sturdier audio sources

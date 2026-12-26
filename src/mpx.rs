@@ -5,7 +5,7 @@
 // =============================================================================
 //! Measurements of an FM multiplex signal (MPX) given as samples: peak deviation, modulation power over 60 seconds
 //! (the figure of ITU-R BS.412: 0 dBr is a sine of 19 kHz of deviation), the 19 kHz pilot, the level of each stereo
-//! channel and the RDS carrier and data. A sample is the deviation in hertz. It runs on samples of a file or of the
+//! channel, what is in quadrature on the stereo subcarrier, an SCA subcarrier if asked, and the RDS carrier and data. A sample is the deviation in hertz. It runs on samples of a file or of the
 //! simulator of `mpx_sim`; it has not been compared with a measuring instrument and it is not one.
 
 use std::collections::VecDeque;
@@ -18,6 +18,10 @@ pub const DEVIATION_LIMIT_HZ: f64 = 75_000.0;
 pub const RATE_MIN: u32 = 128_000;
 pub const RATE_MAX: u32 = 768_000;
 const PILOT_HZ: f64 = 19_000.0;
+/// Where an SCA subcarrier may be, and the room it needs under half the sample rate.
+pub const SCA_MIN_HZ: f64 = 60_000.0;
+pub const SCA_MAX_HZ: f64 = 99_000.0;
+pub const SCA_ROOM_HZ: f64 = 10_000.0;
 /// A pilot of this deviation or more says stereo.
 const PILOT_MIN_HZ: f64 = 3_000.0;
 /// Below this the loop does not follow what it sees: it would follow noise.
@@ -100,6 +104,11 @@ pub struct Report {
     /// Left and right in dB, 0 being a sine of 75 kHz of deviation; only with a pilot.
     pub left_db: Option<f64>,
     pub right_db: Option<f64>,
+    /// What is in quadrature on the 38 kHz subcarrier against what is in phase, in dB: very low with both sidebands,
+    /// about 0 with a single one. Only with a pilot and a difference of the channels.
+    pub quadrature_db: Option<f64>,
+    /// Peak deviation of the SCA subcarrier asked for with `follow_sca`.
+    pub sca_deviation_hz: Option<f64>,
     /// Peak deviation of the 57 kHz subcarrier; `None` without RDS blocks.
     pub rds_deviation_hz: Option<f64>,
     pub rds_synchronised: bool,
@@ -120,6 +129,11 @@ pub struct Analyzer {
     sum: LowPass,
     difference: LowPass,
     squares: (f64, f64, u64),
+    shifted: LowPass,
+    /// Squares of the difference in phase and in quadrature.
+    sides: (f64, f64),
+    // SCA: frequency, the two arms, sum of squares and count.
+    sca: Option<(f64, LowPass, LowPass, f64, u64)>,
     // RDS
     in_phase: LowPass,
     quadrature: LowPass,
@@ -151,6 +165,9 @@ impl Analyzer {
             sum: LowPass::new(rate, 17_000.0, 4_000.0),
             difference: LowPass::new(rate, 17_000.0, 4_000.0),
             squares: (0.0, 0.0, 0),
+            shifted: LowPass::new(rate, 17_000.0, 4_000.0),
+            sides: (0.0, 0.0),
+            sca: None,
             in_phase: LowPass::new(rate, 2_800.0, 2_000.0),
             quadrature: LowPass::new(rate, 2_800.0, 2_000.0),
             past: VecDeque::new(),
@@ -163,6 +180,18 @@ impl Analyzer {
             block: (0.0, 0),
             blocks: VecDeque::new(),
         })
+    }
+
+    /// Measures a subcarrier at `hz` as well.
+    pub fn follow_sca(&mut self, hz: f64) -> Result<(), &'static str> {
+        if !(SCA_MIN_HZ..=SCA_MAX_HZ).contains(&hz) || hz + SCA_ROOM_HZ > self.rate / 2.0 {
+            return Err(
+                "the SCA must be at 60000 to 99000 Hz and 10000 Hz under half the sample rate",
+            );
+        }
+        let arm = || LowPass::new(self.rate, 7_500.0, 4_000.0);
+        self.sca = Some((hz, arm(), arm(), 0.0, 0));
+        Ok(())
     }
 
     fn pilot(&self) -> f64 {
@@ -213,14 +242,28 @@ impl Analyzer {
             let advance = PILOT_HZ + self.offset + 2.0 * 0.707 * natural * error / TAU;
             self.cycles += advance / self.rate;
 
-            let (two_sin, _) = ((2.0 * phase).fract() * TAU).sin_cos();
+            let (two_sin, two_cos) = ((2.0 * phase).fract() * TAU).sin_cos();
             self.sum.push(x);
             self.difference.push(2.0 * x * two_sin);
+            self.shifted.push(2.0 * x * two_cos);
+            if let Some((hz, i, q, sum, count)) = &mut self.sca {
+                let (sin, cos) = ((self.count as f64 * *hz / self.rate).fract() * TAU).sin_cos();
+                i.push(2.0 * x * sin);
+                q.push(2.0 * x * cos);
+                if self.count.is_multiple_of(stereo_step) {
+                    let (i, q) = (i.output(), q.output());
+                    *sum += i * i + q * q;
+                    *count += 1;
+                }
+            }
             if self.count.is_multiple_of(stereo_step) {
                 let (m, s) = (self.sum.output(), self.difference.output());
                 self.squares.0 += (m + s) * (m + s);
                 self.squares.1 += (m - s) * (m - s);
                 self.squares.2 += 1;
+                let q = self.shifted.output();
+                self.sides.0 += s * s;
+                self.sides.1 += q * q;
             }
 
             let (three_sin, three_cos) = ((3.0 * phase).fract() * TAU).sin_cos();
@@ -301,6 +344,14 @@ impl Analyzer {
             pilot_frequency_hz: stereo.then_some(PILOT_HZ + self.offset),
             left_db: level(self.squares.0, self.squares.2),
             right_db: level(self.squares.1, self.squares.2),
+            // Under a hertz of difference there is nothing to compare.
+            quadrature_db: (stereo && self.sides.0 > self.squares.2 as f64)
+                .then(|| 10.0 * (self.sides.1.max(1e-9) / self.sides.0).log10()),
+            sca_deviation_hz: self
+                .sca
+                .as_ref()
+                .filter(|s| s.4 > 0)
+                .map(|s| (s.3 / s.4 as f64).sqrt()),
             // The shaped bits are sines, so the peak is the root of twice the mean square.
             rds_deviation_hz: (reader.synchronised() && self.rds_square.1 > 0)
                 .then(|| (2.0 * self.rds_square.0 / self.rds_square.1 as f64).sqrt()),
@@ -311,6 +362,10 @@ impl Analyzer {
         };
         self.peak = 0.0;
         self.squares = (0.0, 0.0, 0);
+        self.sides = (0.0, 0.0);
+        if let Some(sca) = &mut self.sca {
+            (sca.3, sca.4) = (0.0, 0);
+        }
         self.rds_square = (0.0, 0);
         report
     }

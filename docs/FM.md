@@ -1,7 +1,8 @@
 # FM measurements and UECP input
 
-`synwave-fm` measures an FM multiplex signal, takes RDS changes by UECP and puts an emergency warning over the RDS data. **All are off unless the settings
-switch them on.** Nothing here reaches a transmitter or an encoder, and nothing has been tried on real hardware.
+`synwave-fm` measures an FM multiplex signal, takes RDS changes by UECP and puts an emergency warning over the RDS data. Its simulated multiplex can
+take audio through an audio processor, send the stereo difference on one sideband and add an SCA: see [PROCESSOR.md](PROCESSOR.md). **All are off
+unless the settings switch them on.** Nothing here reaches a transmitter or an encoder, and nothing has been tried on real hardware.
 
 ```sh
 cargo build --release
@@ -26,6 +27,7 @@ The status file is JSON, replaced in one step. `origin` is `SIMULATED` or `FILE`
 | `stereo`, `pilot_deviation_hz`, `pilot_frequency_hz` | peak deviation and frequency of the pilot; 3 kHz or more says stereo |
 | `left_db`, `right_db` | level of each channel as it is in the signal (with its pre-emphasis), 0 dB being 75 kHz; only with a pilot |
 | `rds_deviation_hz`, `rds_synchronised`, `rds_blocks_good`, `rds_blocks_bad` | peak deviation of the carrier at 57 kHz (`null` without blocks) and its blocks |
+| `quadrature_db`, `sca_deviation_hz` | see [PROCESSOR.md](PROCESSOR.md) |
 | `rds` | what was read: `pi`, `ps`, `rt`, `pty`, `tp`, `ta`, `ms`, `di` |
 
 `rds_set` is what the settings and UECP asked for. `uecp` counts frames `accepted`, `rejected`, frames for an `other_address`, elements `ignored`

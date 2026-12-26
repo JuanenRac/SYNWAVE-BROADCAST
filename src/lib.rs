@@ -6,6 +6,8 @@
 //! Which source of a service goes on air.
 
 pub mod af;
+pub mod audio;
+pub mod chain;
 pub mod fm;
 pub mod link;
 pub mod mpx;

@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- FM audio processor in the simulated multiplex of `synwave-fm` (`src/audio.rs`, guide in `docs/PROCESSOR.md`): audio from a file or two tones through a low cut, a slow level control, a five band compressor, pre-emphasis of 50 or 75 microseconds and a look-ahead peak limiter. Each part is off unless set. Tried with numbers on the host; not judged by listening.
+- Lone sideband stereo (`stereo_mode = ssb`) in the simulated multiplex, off unless set; with the limiter on, the audio part of the multiplex is limited too. Not tried with a receiver.
+- SCA subcarrier in the simulated multiplex, off unless set, with a tone, silence or a file of samples.
+- New figures in the FM status: `quadrature_db`, `sca_deviation_hz`, `stereo_mode`, `processing` (levels, gain of the level control and reductions) and `cpu`. `synwave-fm --cost SECONDS` says how much processor time the signal takes.
+- `input_retry` also covers `primary_path2` and `backup_path2`: the path that is open carries the source while the other one is tried again every 5 seconds.
+- Fixed: a source with two paths was not read from its second path while the first one could not be opened.
+
 ## [0.0.4] - Installable package for the compute module
 
 - Package build (started by hand) with `synwave-fm` and `synwave-broadcastd` for ARM64, to be signed and installed by the install command of SYNWAVE-OS.

@@ -26,6 +26,16 @@ Off unless set. `primary_from`, `backup_from`, `primary_path2_from` and `backup_
 
 It is not an authentication: the sender address of a UDP datagram can be forged. Keep the inputs on a network of their own. Tried over the loopback address only.
 
+## Readers of the TCP output
+
+Off unless set. `output_tcp_from` names the addresses (up to eight) a program may connect to `output_tcp_listen` from; another one is closed at once and counted in `tcp_refused`. Without it every program that reaches the port can read the output. It is not an authentication.
+
+## A source that is not there yet
+
+`input_retry = on` (off as it comes) keeps the service running when the primary or the backup cannot be opened at start, for example before the network has its address: it is tried again every 5 seconds, shows `"open":false` in the status and counts as an alarm until then. Second paths are still opened at start only.
+
+Every source in the status has `silent_ms`, the time since its last packet with a right CRC (`null` before the first), and a `tcp` source `connected`, whether its other end is there.
+
 ## Two network paths
 
 A `udp` or `tcp` source can arrive twice: `primary_path2` and `backup_path2` add the second path. Both must carry the same packets of one source. A packet that either path brings is handed on once and in order; a missing one is waited for until `redundancy_window` later ones are held. With two paths only packets with a right CRC are taken, and a damaged one is counted against its path, not against the source. `output_udp2` sends the output to a second address as well.

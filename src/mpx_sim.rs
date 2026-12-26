@@ -40,8 +40,23 @@ impl Default for Signal {
     }
 }
 
+/// Peak deviation of the emergency audio at full scale, in hertz.
+const EMERGENCY_HZ: f64 = 45_000.0;
+
+/// Audio that takes the place of both channels during an emergency warning.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Emergency {
+    /// Two tones in turn, 853 Hz and 960 Hz, half a second each, at two thirds of full scale.
+    Tone,
+    /// Mono samples at the rate of the signal, -1 to 1 being full scale; looped.
+    Samples(Vec<f32>),
+}
+
 pub struct Generator {
     pub signal: Signal,
+    emergency: Option<Emergency>,
+    /// Samples of emergency audio given since it started.
+    warned: u64,
     rate: f64,
     count: u64,
     cycles: f64,
@@ -55,6 +70,8 @@ impl Generator {
     pub fn new(rate: u32, signal: Signal) -> Generator {
         Generator {
             signal,
+            emergency: None,
+            warned: 0,
             rate: f64::from(rate.max(1)),
             count: 0,
             cycles: 0.0,
@@ -62,6 +79,21 @@ impl Generator {
             bits: VecDeque::new(),
             bit: -1,
             level: false,
+        }
+    }
+
+    /// Whether emergency audio is in the place of the channels.
+    pub fn warns(&self) -> bool {
+        self.emergency.is_some()
+    }
+
+    /// Puts emergency audio in the place of both channels, or gives them back with `None`. An audio without samples is
+    /// taken as `None`.
+    pub fn set_emergency(&mut self, audio: Option<Emergency>) {
+        let audio = audio.filter(|a| !matches!(a, Emergency::Samples(s) if s.is_empty()));
+        if audio != self.emergency {
+            self.warned = 0;
+            self.emergency = audio;
         }
     }
 
@@ -83,8 +115,32 @@ impl Generator {
                 self.level ^= self.bits.pop_front().unwrap_or(false);
             }
             let t = self.count as f64 / self.rate;
-            let left = s.left_hz * (TAU * s.left_tone_hz * t).sin();
-            let right = s.right_hz * (TAU * s.right_tone_hz * t).sin();
+            let mut left = s.left_hz * (TAU * s.left_tone_hz * t).sin();
+            let mut right = s.right_hz * (TAU * s.right_tone_hz * t).sin();
+            if let Some(audio) = &self.emergency {
+                let level = match audio {
+                    Emergency::Tone => {
+                        let seconds = self.warned as f64 / self.rate;
+                        let tone = if ((seconds * 2.0) as u64).is_multiple_of(2) {
+                            853.0
+                        } else {
+                            960.0
+                        };
+                        (TAU * tone * seconds).sin() * 2.0 / 3.0
+                    }
+                    Emergency::Samples(all) => {
+                        let value = f64::from(all[(self.warned % all.len() as u64) as usize]);
+                        if value.is_finite() {
+                            value.clamp(-1.0, 1.0)
+                        } else {
+                            0.0
+                        }
+                    }
+                };
+                left = level * EMERGENCY_HZ;
+                right = left;
+                self.warned += 1;
+            }
             let pilot = (self.cycles.fract() * TAU).sin();
             let double = ((2.0 * self.cycles).fract() * TAU).sin();
             let (mut third, cosine) = ((3.0 * self.cycles).fract() * TAU).sin_cos();
@@ -191,6 +247,36 @@ mod tests {
         assert!(near(report.power_dbr, 0.0, 0.05), "{report:?}");
         assert!(!report.stereo && !report.rds_synchronised);
         assert_eq!((report.left_db, report.right_db), (None, None));
+    }
+
+    #[test]
+    fn the_emergency_tones_take_the_place_of_both_channels() {
+        let mut generator = Generator::new(
+            192_000,
+            Signal {
+                pilot_hz: 0.0,
+                rds_hz: 0.0,
+                ..Signal::default()
+            },
+        );
+        generator.set_emergency(Some(Emergency::Tone));
+        let mut samples = Vec::new();
+        generator.produce(&rds::Data::default(), 192_000, &mut samples);
+        // Both channels carry the same audio, so there is no difference signal: the peak is two thirds of 45 kHz.
+        let peak = samples.iter().fold(0.0f32, |p, v| p.max(v.abs()));
+        assert!((peak - 30_000.0).abs() < 100.0, "{peak}");
+        // 853 Hz in the first half second, 960 Hz in the second: count the rises through zero.
+        let rises = |part: &[f32]| {
+            part.windows(2)
+                .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
+                .count()
+        };
+        assert!((425..=428).contains(&rises(&samples[..96_000])));
+        assert!((478..=481).contains(&rises(&samples[96_000..])));
+        generator.set_emergency(Some(Emergency::Samples(Vec::new())));
+        samples.clear();
+        generator.produce(&rds::Data::default(), 19_200, &mut samples);
+        assert!(samples.iter().any(|v| v.abs() > 20_000.0));
     }
 
     #[test]

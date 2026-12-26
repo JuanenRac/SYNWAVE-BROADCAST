@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnología | Rust stable |
 | Destino | Linux en el módulo de cómputo |
 | Licencia | GPL-3.0-or-later |
-| Pruebas | 41 (`cargo test`) |
+| Pruebas | 71 (`cargo test`) |
 
 ## 📡 Qué es
 
@@ -63,7 +63,7 @@ Coordina el servidor y la cadena de señal mediante contratos. No genera muestra
 
 ## 🔧 Qué hay hoy
 
-Un crate de Rust que vigila las entradas principal y de reserva de un servicio (tramas paradas, silenciosas o dañadas, tiempo de recuperación), elige la principal, pasa a la de reserva y guarda silencio cuando ninguna está sana, y un servicio que lo conecta a entradas y salidas EDI, con pruebas en el ordenador. No está conectado al servidor ni probado en equipos. Una fuente puede llegar además por dos caminos de red, unidos paquete a paquete, con estadísticas de pérdidas; probado solo en el ordenador y por la dirección de bucle local. Una fuente `udp` en una dirección multicast IPv4 se recibe uniéndose al grupo; probado solo con una fuente simulada por la dirección de bucle local. Una entrada `udp` o `tcp` puede limitarse a las direcciones de origen indicadas (apagado si no se configura; es un filtro, no una autenticación).
+Un crate de Rust que vigila las entradas principal y de reserva de un servicio (tramas paradas, silenciosas o dañadas, tiempo de recuperación), elige la principal, pasa a la de reserva y guarda silencio cuando ninguna está sana, y un servicio que lo conecta a entradas y salidas EDI, con pruebas en el ordenador. No está conectado al servidor ni probado en equipos. Una fuente puede llegar además por dos caminos de red, unidos paquete a paquete, con estadísticas de pérdidas; probado solo en el ordenador y por la dirección de bucle local. Una fuente `udp` en una dirección multicast IPv4 se recibe uniéndose al grupo; probado solo con una fuente simulada por la dirección de bucle local. Una entrada `udp` o `tcp` puede limitarse a las direcciones de origen indicadas (apagado si no se configura; es un filtro, no una autenticación). El programa de FM (`synwave-fm`) mide una señal multiplex, recibe cambios de RDS por UECP y puede poner un aviso de emergencia sobre los datos RDS, con audio opcional en la señal simulada; todo apagado si no se activa, sin transmitir nada.
 
 ## 📊 Estado del proyecto
 

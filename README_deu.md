@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Technik | Rust stable |
 | Ziel | Linux auf dem Rechenmodul |
 | Lizenz | GPL-3.0-or-later |
-| Tests | 41 (`cargo test`) |
+| Tests | 71 (`cargo test`) |
 
 ## 📡 Worum es geht
 
@@ -63,7 +63,7 @@ Es koordiniert Server und Signalkette über Verträge. Es erzeugt keine Signalab
 
 ## 🔧 Was heute vorhanden ist
 
-Ein Rust-Crate, das Haupt- und Reserveeingang eines Dienstes überwacht (veraltete, stumme oder beschädigte Frames, Erholzeit), den Haupteingang wählt, auf die Reserve umschaltet und stumm bleibt, wenn keiner gesund ist, und ein Dienst, der es mit EDI-Ein- und -Ausgängen verbindet, mit Tests auf dem Rechner. Weder mit dem Server verbunden noch an Geräten erprobt. Eine Quelle kann auch über zwei Netzwerkwege eintreffen, die Paket für Paket zusammengeführt werden, mit Verluststatistik; nur auf dem Rechner und über die Loopback-Adresse erprobt. Eine `udp`-Quelle auf einer IPv4-Multicast-Adresse wird durch Beitritt zur Gruppe empfangen; nur mit einer simulierten Quelle über die Loopback-Adresse erprobt. Ein `udp`- oder `tcp`-Eingang lässt sich auf genannte Absenderadressen beschränken (ohne Einstellung aus; ein Filter, keine Authentifizierung).
+Ein Rust-Crate, das Haupt- und Reserveeingang eines Dienstes überwacht (veraltete, stumme oder beschädigte Frames, Erholzeit), den Haupteingang wählt, auf die Reserve umschaltet und stumm bleibt, wenn keiner gesund ist, und ein Dienst, der es mit EDI-Ein- und -Ausgängen verbindet, mit Tests auf dem Rechner. Weder mit dem Server verbunden noch an Geräten erprobt. Eine Quelle kann auch über zwei Netzwerkwege eintreffen, die Paket für Paket zusammengeführt werden, mit Verluststatistik; nur auf dem Rechner und über die Loopback-Adresse erprobt. Eine `udp`-Quelle auf einer IPv4-Multicast-Adresse wird durch Beitritt zur Gruppe empfangen; nur mit einer simulierten Quelle über die Loopback-Adresse erprobt. Ein `udp`- oder `tcp`-Eingang lässt sich auf genannte Absenderadressen beschränken (ohne Einstellung aus; ein Filter, keine Authentifizierung). Das FM-Programm (`synwave-fm`) misst ein Multiplexsignal, nimmt RDS-Änderungen per UECP an und kann eine Notfallwarnung über die RDS-Daten legen, mit optionalem Ton im simulierten Signal; alles aus, solange nicht eingeschaltet, und nichts wird gesendet.
 
 ## 📊 Projektstatus
 

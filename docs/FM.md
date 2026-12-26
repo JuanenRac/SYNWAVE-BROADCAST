@@ -1,7 +1,7 @@
 # FM measurements and UECP input
 
-`synwave-fm` measures an FM multiplex signal and takes RDS changes by UECP. **Both are off unless the settings switch them on.** It reads and reports:
-nothing here reaches a transmitter or an encoder, and nothing has been tried on real hardware.
+`synwave-fm` measures an FM multiplex signal, takes RDS changes by UECP and puts an emergency warning over the RDS data. **All are off unless the settings
+switch them on.** Nothing here reaches a transmitter or an encoder, and nothing has been tried on real hardware.
 
 ```sh
 cargo build --release
@@ -32,6 +32,22 @@ The status file is JSON, replaced in one step. `origin` is `SIMULATED` or `FILE`
 and senders `refused`.
 RDS groups 0A and 2A are read; `ptyn` is taken by UECP and is not sent or read on the signal. The bit clock is taken from the pilot, so a
 signal without pilot gives no RDS.
+
+## Emergency warning
+
+Off unless `ews = on`, with `ews_file`, read once a second. Its first line is `on` or `off`; the second is the message (printable ASCII, up to 64
+characters; any other character is sent as `?`, and without a message the text is `EMERGENCY ALERT`). No file means no warning. A file that cannot be
+read, or a first line that is neither word, keeps what there was, so that a warning does not end by accident; it is counted in `errors`.
+
+While a warning is on, the RDS data carries programme type 31 (alarm, IEC 62106), TP and TA set, the message as radio text with its A/B flag changed,
+and no programme type name. The data of the settings and of UECP is kept underneath and comes back when the warning ends.
+
+`ews_audio` adds audio to the warning: `off` (as it comes, RDS only), `tone` (853 and 960 Hz in turn, half a second each, 30 kHz of deviation) or
+`file:PATH` (32 bit floats, one channel, at `sample_rate`, -1 to 1 being 45 kHz of deviation, looped, at most 256 MB). The audio takes the place of
+both channels in the signal of the built-in simulator only, so it needs `mpx_measure = on` with `mpx_input = synthetic`; a file of samples is measured as it is.
+
+The status carries `ews` (`null` while switched off): `active`, `audio`, `activations` and `errors`. `rds_set` is what is being sent. This is a
+method of this project: it is not an emergency alert system, it was not tried with a receiver, and nothing is transmitted.
 
 ## Comparing with what is received
 

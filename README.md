@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Stack | Rust stable |
 | Target | Linux on the compute module |
 | License | GPL-3.0-or-later |
-| Tests | 41 (`cargo test`) |
+| Tests | 71 (`cargo test`) |
 
 ## 📡 What it is
 
@@ -63,7 +63,7 @@ It coordinates the server and the signal chain through contracts. It does not ge
 
 ## 🔧 What is here today
 
-A Rust crate that supervises the primary and backup inputs of a service (stale, silent or damaged frames, recovery time), picks the primary, falls back to the backup and stays silent when neither is healthy, and a service that connects it to EDI inputs and outputs, with host tests. It is not connected to the server or tried on equipment. A source can also arrive over two network paths, joined packet by packet, with loss statistics; tried on the host and over the loopback address only. A `udp` source at an IPv4 multicast address is received by joining the group; tried with a simulated source over the loopback address only. A `udp` or `tcp` input can be limited to named sender addresses (off unless set; a filter, not an authentication).
+A Rust crate that supervises the primary and backup inputs of a service (stale, silent or damaged frames, recovery time), picks the primary, falls back to the backup and stays silent when neither is healthy, and a service that connects it to EDI inputs and outputs, with host tests. It is not connected to the server or tried on equipment. A source can also arrive over two network paths, joined packet by packet, with loss statistics; tried on the host and over the loopback address only. A `udp` source at an IPv4 multicast address is received by joining the group; tried with a simulated source over the loopback address only. A `udp` or `tcp` input can be limited to named sender addresses (off unless set; a filter, not an authentication). The FM program (`synwave-fm`) measures a multiplex signal, takes RDS changes by UECP and can put an emergency warning over the RDS data, with optional audio in the simulated signal; all off unless switched on, nothing transmitted.
 
 ## 📊 Project status
 

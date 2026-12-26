@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.3] - Emergency warning on FM and sturdier audio sources
+
 - Emergency warning in `synwave-fm`, off unless switched on: while its file says `on`, the RDS data carries programme type 31, TP, TA and the message as radio text; the data underneath comes back afterwards. Tried on the simulated signal only.
 - Emergency audio for the warning (`ews_audio`): a two-tone signal or a file of samples in the place of both channels of the simulated signal. Off unless set (RDS only).
 - The service status says for every source how long ago its last sound packet came (`silent_ms`) and, for `tcp`, whether it is connected.

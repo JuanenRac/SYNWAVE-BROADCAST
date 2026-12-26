@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "ecosystem": "SYNWAVE",
   "name": "SYNWAVE-BROADCAST",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "role": "Scheduling and coordination of services",
   "stack": "Rust stable",
   "technologies": [
@@ -16,7 +16,7 @@
   "hardware_bound": false,
   "family": "Signal chain",
   "parent": "SYNWAVE-CORE",
-  "native_version": "0.0.2",
+  "native_version": "0.0.3",
   "build": "cargo test",
   "notes": "Supervises primary and backup inputs, chooses the source or silence, joins two network paths and connects to EDI inputs and outputs; tried with host tests, not on equipment. Nothing has run on SYNWAVE hardware."
 }

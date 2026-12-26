@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.5] - RDS with alternative frequencies, country code, clock time and program type name
+
 - RDS: alternative frequencies (method A, up to 25) sent in group 0A and read back (`rds_af`; none unless set; `af_hz` in the status).
 - RDS: clock time and date of the computer in group 4A, once a minute, with a local offset (`rds_ct`, off by default; `ct` in the status).
 - RDS: the programme type name, from the settings (`rds_ptyn`) or UECP, is now sent in group 10A and read back; before it was only kept.

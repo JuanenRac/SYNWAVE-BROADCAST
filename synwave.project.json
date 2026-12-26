@@ -11,8 +11,8 @@
     "Scheduling"
   ],
   "deployment_target": "Linux on the compute module",
-  "maturity": "scaffolding",
-  "evidence": "none",
+  "maturity": "functional",
+  "evidence": "simulator",
   "hardware_bound": false,
   "family": "Signal chain",
   "parent": "SYNWAVE-CORE",

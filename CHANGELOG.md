@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Project manifest: maturity `functional` and evidence `simulator`, shown by the README files and the banner. Tried with automated tests and simulation, not on real hardware.
+
 ## [0.0.5] - RDS with alternative frequencies, country code, clock time and program type name
 
 - RDS: alternative frequencies (method A, up to 25) sent in group 0A and read back (`rds_af`; none unless set; `af_hz` in the status).

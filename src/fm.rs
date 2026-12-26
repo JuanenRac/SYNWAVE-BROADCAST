@@ -3,8 +3,8 @@
 // Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
-//! The FM side as a program: measurements of a multiplex signal and the UECP input for the RDS data. Both are off
-//! unless the settings switch them on. It reads and reports; nothing here reaches a transmitter or an encoder. See
+//! The FM side as a program: measurements of a multiplex signal, the UECP input for the RDS data and the emergency
+//! warning. All are off unless the settings switch them on. Nothing here reaches a transmitter or an encoder. See
 //! `docs/FM.md`.
 
 use std::io::{ErrorKind, Read};
@@ -12,7 +12,7 @@ use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 
 use crate::mpx::{self, Analyzer, Report};
-use crate::mpx_sim::{Generator, Signal};
+use crate::mpx_sim::{Emergency, Generator, Signal};
 use crate::rds;
 use crate::transport::SourceFilter;
 use crate::uecp::{Addresses, Receiver, ENCODER_MAX, SITE_MAX};
@@ -29,6 +29,20 @@ pub enum MpxInput {
     /// Samples as 32 bit floats, little endian, one channel, 1.0 being 75 kHz of deviation; looped.
     File(PathBuf),
 }
+
+/// The audio of an emergency warning, in the simulated signal only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EwsAudio {
+    Off,
+    Tone,
+    /// Samples as 32 bit floats, little endian, one channel, at the sample rate, -1 to 1; looped.
+    File(PathBuf),
+}
+
+/// Radio text sent when the warning file gives no message.
+const EWS_TEXT: &[u8] = b"EMERGENCY ALERT";
+/// The programme type that means an alarm (IEC 62106).
+const PTY_ALARM: u8 = 31;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Listen {
@@ -48,6 +62,9 @@ pub struct Settings {
     pub rds: rds::Data,
     pub status_file: Option<PathBuf>,
     pub status_interval_ms: u64,
+    /// The emergency warning: the file that says whether one is on. `None`: switched off.
+    pub ews_file: Option<PathBuf>,
+    pub ews_audio: EwsAudio,
 }
 
 impl Settings {
@@ -66,7 +83,10 @@ impl Settings {
             },
             status_file: None,
             status_interval_ms: 1000,
+            ews_file: None,
+            ews_audio: EwsAudio::Off,
         };
+        let (mut ews, mut ews_file) = (false, None);
         let (mut measure, mut uecp) = (false, false);
         let (mut input, mut listen) = (None, None);
         let mut seen: Vec<&str> = Vec::new();
@@ -157,6 +177,18 @@ impl Settings {
                         .filter(|n| (100..=60_000).contains(n))
                         .ok_or_else(bad)?
                 }
+                "ews" => ews = switch()?,
+                "ews_file" if !value.is_empty() => ews_file = Some(directory.join(value)),
+                "ews_audio" => {
+                    settings.ews_audio = match value.split_once(':') {
+                        None if value == "off" => EwsAudio::Off,
+                        None if value == "tone" => EwsAudio::Tone,
+                        Some(("file", path)) if !path.is_empty() => {
+                            EwsAudio::File(directory.join(path))
+                        }
+                        _ => return Err(bad()),
+                    }
+                }
                 _ => return Err(format!("line {number}: unknown key or empty value {key}")),
             }
         }
@@ -169,7 +201,47 @@ impl Settings {
                 return Err("uecp needs uecp_from: the protocol has no authentication".to_string());
             }
         }
+        if ews {
+            settings.ews_file = Some(ews_file.ok_or("ews needs ews_file")?);
+            // Audio that no signal would carry would look like a warning that is heard.
+            if settings.ews_audio != EwsAudio::Off && settings.mpx != Some(MpxInput::Synthetic) {
+                return Err(
+                    "ews_audio needs mpx_measure = on and mpx_input = synthetic".to_string()
+                );
+            }
+        }
         Ok(settings)
+    }
+}
+
+/// The warning file: `on` or `off` on the first line, then the message. `None`: the words are not understood.
+fn warning(text: &str) -> Option<Option<Vec<u8>>> {
+    let mut lines = text.lines();
+    match lines.next().unwrap_or("").trim() {
+        "off" | "" => Some(None),
+        "on" => {
+            // Characters the radio text cannot carry become '?': a warning is never dropped for one of them.
+            let message: Vec<u8> = lines
+                .next()
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(64)
+                .map(|c| {
+                    if (' '..='~').contains(&c) {
+                        c as u8
+                    } else {
+                        b'?'
+                    }
+                })
+                .collect();
+            Some(Some(if message.is_empty() {
+                EWS_TEXT.to_vec()
+            } else {
+                message
+            }))
+        }
+        _ => None,
     }
 }
 
@@ -190,9 +262,16 @@ pub struct Service {
     receiver: Receiver,
     pub rds: rds::Data,
     last_ms: Option<u64>,
+    /// The message of the emergency warning that is on.
+    alarm: Option<Vec<u8>>,
+    ews_tone: Option<Emergency>,
+    ews_read_ms: Option<u64>,
+    alarms: u64,
+    ews_errors: u64,
 }
 
-fn samples_of(path: &Path) -> Result<Vec<f32>, String> {
+/// A file of 32 bit samples, little endian, as they are.
+fn raw_samples(path: &Path) -> Result<Vec<f32>, String> {
     let failed = |e: std::io::Error| format!("{}: {e}", path.display());
     let size = std::fs::metadata(path).map_err(failed)?.len();
     if size == 0 || size % 4 != 0 || size > FILE_MAX {
@@ -206,7 +285,15 @@ fn samples_of(path: &Path) -> Result<Vec<f32>, String> {
         .as_chunks::<4>()
         .0
         .iter()
-        .map(|&b| f32::from_le_bytes(b) * mpx::DEVIATION_LIMIT_HZ as f32)
+        .map(|&b| f32::from_le_bytes(b))
+        .collect())
+}
+
+/// The same as a signal in hertz of deviation, 1.0 being 75 kHz.
+fn samples_of(path: &Path) -> Result<Vec<f32>, String> {
+    Ok(raw_samples(path)?
+        .into_iter()
+        .map(|v| v * mpx::DEVIATION_LIMIT_HZ as f32)
         .collect())
 }
 
@@ -238,7 +325,19 @@ impl Service {
                 Some(Link::Udp(socket))
             }
         };
+        let ews_tone = match &settings.ews_audio {
+            _ if settings.ews_file.is_none() => None,
+            EwsAudio::Off => None,
+            EwsAudio::Tone => Some(Emergency::Tone),
+            // Read at the start, not on the day of the warning.
+            EwsAudio::File(path) => Some(Emergency::Samples(raw_samples(path)?)),
+        };
         Ok(Service {
+            ews_tone,
+            alarm: None,
+            ews_read_ms: None,
+            alarms: 0,
+            ews_errors: 0,
             rds: settings.rds.clone(),
             receiver: Receiver::answering_to(settings.uecp_accept.clone()),
             settings,
@@ -251,6 +350,8 @@ impl Service {
     /// Takes the UECP that has arrived and works the signal of the time since the last call.
     pub fn tick(&mut self, now_ms: u64) {
         self.read_uecp();
+        self.read_warning(now_ms);
+        let sent = self.on_air_rds();
         let elapsed = now_ms.saturating_sub(self.last_ms.replace(now_ms).unwrap_or(now_ms));
         let Some((source, analyzer)) = &mut self.measure else {
             return;
@@ -259,7 +360,13 @@ impl Service {
             (elapsed.min(CATCH_UP_MS) * u64::from(self.settings.sample_rate) / 1000) as usize;
         let mut samples = Vec::with_capacity(count);
         match source {
-            Source::Synthetic(generator) => generator.produce(&self.rds, count, &mut samples),
+            Source::Synthetic(generator) => {
+                // Only on a change: the samples of a file are not copied at every call.
+                if generator.warns() != (self.alarm.is_some() && self.ews_tone.is_some()) {
+                    generator.set_emergency(self.alarm.as_ref().and(self.ews_tone.clone()));
+                }
+                generator.produce(&sent, count, &mut samples);
+            }
             Source::File(all, next) => {
                 for _ in 0..count {
                     samples.push(all[*next]);
@@ -268,6 +375,51 @@ impl Service {
             }
         }
         analyzer.push(&samples);
+    }
+
+    // Once a second. No file means no warning; a file that cannot be read, or words not understood, keep what there was:
+    // a warning must not end because the file was busy or half written.
+    fn read_warning(&mut self, now_ms: u64) {
+        let Some(path) = &self.settings.ews_file else {
+            return;
+        };
+        if self
+            .ews_read_ms
+            .is_some_and(|last| now_ms.saturating_sub(last) < 1000)
+        {
+            return;
+        }
+        self.ews_read_ms = Some(now_ms);
+        let read = match std::fs::read_to_string(path) {
+            Ok(text) => warning(&text),
+            Err(e) if e.kind() == ErrorKind::NotFound => Some(None),
+            Err(_) => None,
+        };
+        match read {
+            Some(alarm) => {
+                if alarm.is_some() && self.alarm.is_none() {
+                    self.alarms += 1;
+                }
+                self.alarm = alarm;
+            }
+            None => self.ews_errors += 1,
+        }
+    }
+
+    /// The RDS data that is sent: that of the settings and UECP, with the warning over it while one is on. The warning
+    /// never changes the data underneath, which is back when it ends.
+    pub fn on_air_rds(&self) -> rds::Data {
+        let mut data = self.rds.clone();
+        if let Some(message) = &self.alarm {
+            data.pty = PTY_ALARM;
+            data.tp = true;
+            data.ta = true;
+            // The other flag, so that receivers clear the text they hold.
+            data.rt_flag = !data.rt_flag;
+            data.rt = message.clone();
+            data.ptyn = [0; 8];
+        }
+        data
     }
 
     fn read_uecp(&mut self) {
@@ -336,9 +488,24 @@ impl Service {
         } else {
             "null".to_string()
         };
+        let ews = if self.settings.ews_file.is_some() {
+            let audio = match self.settings.ews_audio {
+                EwsAudio::Off => "off",
+                EwsAudio::Tone => "tone",
+                EwsAudio::File(_) => "file",
+            };
+            format!(
+                "{{\"active\":{},\"audio\":\"{audio}\",\"activations\":{},\"errors\":{}}}",
+                self.alarm.is_some(),
+                self.alarms,
+                self.ews_errors
+            )
+        } else {
+            "null".to_string()
+        };
         format!(
-            "{{\"service\":\"synwave-fm\",\"origin\":{origin},\"mpx\":{measured},\"uecp\":{uecp},\"rds_set\":{}}}\n",
-            rds_json(&self.rds)
+            "{{\"service\":\"synwave-fm\",\"origin\":{origin},\"mpx\":{measured},\"uecp\":{uecp},\"ews\":{ews},\"rds_set\":{}}}\n",
+            rds_json(&self.on_air_rds())
         )
     }
 
@@ -523,6 +690,109 @@ mod tests {
             status.contains("\"accepted\":1") && status.contains("\"other_address\":1"),
             "{status}"
         );
+    }
+
+    #[test]
+    fn a_warning_takes_the_rds_and_gives_it_back() {
+        let dir =
+            std::env::temp_dir().join(format!("synwave_broadcast_ews_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = "mpx_measure = on\nmpx_input = synthetic\news = on\news_file = warning\nrds_pi = E2F4\nrds_rt = Normal text";
+        let mut service = Service::open(Settings::parse(text, &dir).unwrap()).unwrap();
+        service.tick(0);
+        assert!(service.status().contains("\"ews\":{\"active\":false"));
+        std::fs::write(dir.join("warning"), "on\nFlood: go to high ground \u{e9}\n").unwrap();
+        for step in 10..=40u64 {
+            service.tick(step * 100);
+        }
+        let status = service.status();
+        assert!(
+            status.contains("\"active\":true,\"audio\":\"off\",\"activations\":1"),
+            "{status}"
+        );
+        assert!(status.contains("\"rds_synchronised\":true"), "{status}");
+        // What is measured in the signal and what is sent agree.
+        assert_eq!(
+            status
+                .matches("\"rt\":\"Flood: go to high ground ?\"")
+                .count(),
+            2,
+            "{status}"
+        );
+        assert_eq!(status.matches("\"pty\":31").count(), 2, "{status}");
+        assert_eq!(service.rds.rt, b"Normal text");
+        // Words not understood keep the warning on; `off` ends it.
+        std::fs::write(dir.join("warning"), "o").unwrap();
+        service.tick(5000);
+        assert!(service.status().contains("\"active\":true"));
+        std::fs::write(dir.join("warning"), "off\n").unwrap();
+        service.tick(6000);
+        let status = service.status();
+        assert!(
+            status.contains("\"active\":false,\"audio\":\"off\",\"activations\":1,\"errors\":1"),
+            "{status}"
+        );
+        assert!(status.contains("\"rt\":\"Normal text\""), "{status}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_warning_without_a_message_has_a_fixed_one_and_wrong_settings_are_refused() {
+        assert_eq!(warning("on"), Some(Some(b"EMERGENCY ALERT".to_vec())));
+        assert_eq!(warning(""), Some(None));
+        assert_eq!(warning("maybe"), None);
+        assert_eq!(
+            warning(&format!("on\n{}", "x".repeat(100)))
+                .unwrap()
+                .unwrap()
+                .len(),
+            64
+        );
+        for text in [
+            "ews = on",
+            "ews = yes",
+            "ews_audio = loud",
+            "ews = on\news_file = w\news_audio = tone",
+            "ews = on\news_file = w\news_audio = tone\nmpx_measure = on\nmpx_input = file:a.raw",
+        ] {
+            assert!(Settings::parse(text, Path::new("b")).is_err(), "{text}");
+        }
+        let off = Settings::parse("ews_file = w\news_audio = tone", Path::new("b")).unwrap();
+        assert!(off.ews_file.is_none());
+    }
+
+    #[test]
+    fn the_emergency_audio_is_heard_in_the_simulated_signal_only_while_the_warning_is_on() {
+        let dir =
+            std::env::temp_dir().join(format!("synwave_broadcast_ewsa_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Full scale all the time: 45 kHz on both channels, with the pilot and the RDS on top.
+        let samples: Vec<u8> = std::iter::repeat_n(1.0f32.to_le_bytes(), 100)
+            .flatten()
+            .collect();
+        std::fs::write(dir.join("alarm.raw"), samples).unwrap();
+        let text = "mpx_measure = on\nmpx_input = synthetic\news = on\news_file = warning\news_audio = file:alarm.raw";
+        let mut service = Service::open(Settings::parse(text, &dir).unwrap()).unwrap();
+        let peak = |service: &mut Service, from: u64| {
+            for step in from..from + 5 {
+                service.tick(step * 100);
+            }
+            service.status();
+            for step in from + 5..from + 10 {
+                service.tick(step * 100);
+            }
+            let status = service.status();
+            let after = status.split("\"deviation_peak_hz\":").nth(1).unwrap();
+            after.split(',').next().unwrap().parse::<f64>().unwrap()
+        };
+        let quiet = peak(&mut service, 0);
+        std::fs::write(dir.join("warning"), "on").unwrap();
+        let loud = peak(&mut service, 20);
+        std::fs::write(dir.join("warning"), "off").unwrap();
+        let after = peak(&mut service, 40);
+        assert!(quiet < 40_000.0 && after < 40_000.0, "{quiet} {after}");
+        assert!(loud > 45_000.0, "{loud}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

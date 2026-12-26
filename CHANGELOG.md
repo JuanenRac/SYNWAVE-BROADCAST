@@ -4,6 +4,11 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Emergency warning in `synwave-fm`, off unless switched on: while its file says `on`, the RDS data carries programme type 31, TP, TA and the message as radio text; the data underneath comes back afterwards. Tried on the simulated signal only.
+- Emergency audio for the warning (`ews_audio`): a two-tone signal or a file of samples in the place of both channels of the simulated signal. Off unless set (RDS only).
+- The service status says for every source how long ago its last sound packet came (`silent_ms`) and, for `tcp`, whether it is connected.
+- The TCP output can be limited to named reader addresses (`output_tcp_from`), off unless set; refused connections are counted.
+- `input_retry` keeps the service running when a source cannot be opened at start and tries it again every 5 seconds. Off unless set.
 - UECP frames can be filtered by site and encoder address (`uecp_site`, `uecp_encoder`), off unless set: every address is taken. The status counts the frames of another address. Tried with frames written after the specification.
 - The FM status gives the measured figures under the names of the FM telemetry, as SYNWAVE-RF-ANALYZER does, so that both can be compared: `deviation_peak_hz`, `power_dbr`, `pilot_deviation_hz`, `pilot_frequency_hz`, `rds_deviation_hz` (they replace `peak_hz`, `pilot_hz` and `rds_hz`) and `ms` in the RDS data (it replaces `music`). `rds_deviation_hz` is `null` without RDS blocks.
 - FM measurements of a multiplex signal (`synwave-fm`, `src/mpx.rs`): peak deviation and time above 75 kHz, modulation power over 60 seconds, pilot level and frequency, level of each stereo channel, and the RDS carrier, block counts and data (PI, name, radio text, type, flags). Off unless switched on; on a built-in simulator or on a file of samples, not compared with an instrument. See `docs/FM.md`.

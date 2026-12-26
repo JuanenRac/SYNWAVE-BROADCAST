@@ -89,6 +89,14 @@ pub enum Input {
 }
 
 impl Input {
+    /// Whether a `tcp` source is connected now; `None` for the inputs without a connection.
+    pub fn connected(&self) -> Option<bool> {
+        match self {
+            Input::Tcp { client, .. } => Some(client.is_some()),
+            _ => None,
+        }
+    }
+
     pub fn open(spec: &InputSpec) -> Result<Input, String> {
         Input::open_on(spec, Ipv4Addr::UNSPECIFIED)
     }
@@ -269,6 +277,8 @@ pub struct Fanout {
     listener: TcpListener,
     clients: Vec<(TcpStream, VecDeque<u8>)>,
     pub dropped: u64,
+    /// Addresses a program may connect from; unset: from anywhere.
+    pub from: SourceFilter,
 }
 
 impl Fanout {
@@ -279,6 +289,7 @@ impl Fanout {
             listener,
             clients: Vec::new(),
             dropped: 0,
+            from: SourceFilter::default(),
         })
     }
 
@@ -287,8 +298,11 @@ impl Fanout {
     }
 
     pub fn accept(&mut self) {
-        while let Ok((stream, _)) = self.listener.accept() {
-            if self.clients.len() < MAX_CLIENTS && stream.set_nonblocking(true).is_ok() {
+        while let Ok((stream, from)) = self.listener.accept() {
+            if self.from.admits(from)
+                && self.clients.len() < MAX_CLIENTS
+                && stream.set_nonblocking(true).is_ok()
+            {
                 self.clients.push((stream, VecDeque::new()));
             }
         }

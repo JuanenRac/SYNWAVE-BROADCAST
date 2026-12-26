@@ -39,6 +39,10 @@ pub struct Settings {
     /// The same packets to a second address.
     pub output_udp2: Option<SocketAddr>,
     pub output_tcp_listen: Option<SocketAddr>,
+    /// Addresses a program may read the TCP output from; empty: from anywhere.
+    pub output_tcp_from: SourceFilter,
+    /// A primary or backup that cannot be opened at start is tried again instead of stopping the service. Off unless set.
+    pub input_retry: bool,
     pub output_file: Option<PathBuf>,
     pub file_max_mb: u64,
     pub status_file: Option<PathBuf>,
@@ -114,6 +118,16 @@ impl Settings {
                 "output_tcp_listen" => {
                     settings.output_tcp_listen = Some(value.parse().map_err(|_| bad())?)
                 }
+                "output_tcp_from" => {
+                    settings.output_tcp_from = SourceFilter::parse(value).ok_or_else(bad)?
+                }
+                "input_retry" => {
+                    settings.input_retry = match value {
+                        "on" => true,
+                        "off" => false,
+                        _ => return Err(bad()),
+                    }
+                }
                 "output_file" => settings.output_file = Some(file()?),
                 "file_max_mb" => {
                     settings.file_max_mb = value
@@ -172,9 +186,15 @@ impl Settings {
         if settings.output_udp2.is_some() && settings.output_udp.is_none() {
             return Err("output_udp2 needs output_udp".to_string());
         }
+        if settings.output_tcp_from.is_set() && settings.output_tcp_listen.is_none() {
+            return Err("output_tcp_from needs output_tcp_listen".to_string());
+        }
         Ok(settings)
     }
 }
+
+/// How long until an input that did not open is tried again.
+const RETRY_MS: u64 = 5000;
 
 #[derive(Debug, Default, Clone, Copy)]
 struct Counters {
@@ -238,6 +258,10 @@ pub struct Service {
     sent: u64,
     errors: u64,
     control_read_ms: Option<u64>,
+    /// The time of the last call, of the last sound packet of each source and of the last retry of an input.
+    now_ms: u64,
+    heard_ms: [Option<u64>; 2],
+    retried_ms: Option<u64>,
 }
 
 impl Service {
@@ -256,7 +280,11 @@ impl Service {
         let mut inputs = [None, None];
         for (slot, spec) in inputs.iter_mut().zip([&settings.primary, &settings.backup]) {
             if let Some(spec) = spec {
-                *slot = Some(Input::open_on(spec, interface)?);
+                *slot = match Input::open_on(spec, interface) {
+                    Ok(input) => Some(input),
+                    Err(_) if settings.input_retry => None,
+                    Err(e) => return Err(e),
+                };
             }
         }
         let emergency = match &settings.emergency_file {
@@ -292,7 +320,10 @@ impl Service {
             .flatten()
             .map(sender)
             .collect::<Result<Vec<_>, _>>()?;
-        let fanout = settings.output_tcp_listen.map(Fanout::open).transpose()?;
+        let mut fanout = settings.output_tcp_listen.map(Fanout::open).transpose()?;
+        if let Some(fanout) = &mut fanout {
+            fanout.from = settings.output_tcp_from.clone();
+        }
         let file = settings
             .output_file
             .clone()
@@ -317,12 +348,17 @@ impl Service {
             sent: 0,
             errors: 0,
             control_read_ms: None,
+            now_ms: 0,
+            heard_ms: [None; 2],
+            retried_ms: None,
         })
     }
 
     /// Takes what has arrived, decides which source is on air and hands on its packets.
     pub fn tick(&mut self, now_ms: u64) {
+        self.now_ms = now_ms;
         self.read_control(now_ms);
+        self.retry_inputs(now_ms);
         let mut arrived: [Vec<Vec<u8>>; 2] = [Vec::new(), Vec::new()];
         for (index, input) in self.inputs.iter_mut().enumerate() {
             let Some(input) = input else { continue };
@@ -344,6 +380,9 @@ impl Service {
                 &mut self.supervisor.backup
             };
             let counters = &mut self.counters[index];
+            if arrived[index].iter().any(|packet| af::is_sound(packet)) {
+                self.heard_ms[index] = Some(now_ms);
+            }
             arrived[index].retain(|packet| {
                 let sound = af::is_sound(packet);
                 let blank = sound && af::is_blank(packet);
@@ -373,6 +412,35 @@ impl Service {
         }
         if self.on_air != Source::Silence {
             self.emergency_due = None;
+        }
+    }
+
+    fn specs(&self) -> [&Option<InputSpec>; 2] {
+        [&self.settings.primary, &self.settings.backup]
+    }
+
+    fn retry_inputs(&mut self, now_ms: u64) {
+        let waiting = (0..2).any(|i| self.inputs[i].is_none() && self.specs()[i].is_some());
+        if !waiting {
+            return;
+        }
+        // The first retry comes one period after the first call, which follows the failed opening.
+        let last = *self.retried_ms.get_or_insert(now_ms);
+        if now_ms.saturating_sub(last) < RETRY_MS {
+            return;
+        }
+        self.retried_ms = Some(now_ms);
+        let interface = self
+            .settings
+            .multicast_interface
+            .unwrap_or(Ipv4Addr::UNSPECIFIED);
+        for index in 0..2 {
+            if self.inputs[index].is_some() {
+                continue;
+            }
+            if let Some(spec) = self.specs()[index] {
+                self.inputs[index] = Input::open_on(spec, interface).ok();
+            }
         }
     }
 
@@ -454,7 +522,7 @@ impl Service {
         let inputs: Vec<String> = ["primary", "backup"]
             .iter()
             .enumerate()
-            .filter(|(index, _)| self.inputs[*index].is_some())
+            .filter(|(index, _)| self.specs()[*index].is_some())
             .map(|(index, name)| {
                 let c = self.counters[index];
                 let (s, mut paths) = self.numbering(index);
@@ -464,6 +532,18 @@ impl Service {
                     let refused: u64 = filters.iter().map(|f| f.refused).sum();
                     paths.push_str(&format!(",\"refused\":{refused}"));
                 }
+                let silent = self.heard_ms[index].map_or("null".to_string(), |at| {
+                    self.now_ms.saturating_sub(at).to_string()
+                });
+                paths.push_str(&format!(",\"silent_ms\":{silent}"));
+                match &self.inputs[index] {
+                    Some(input) => {
+                        if let Some(connected) = input.connected() {
+                            paths.push_str(&format!(",\"connected\":{connected}"));
+                        }
+                    }
+                    None => paths.push_str(",\"open\":false"),
+                }
                 format!(
                     "{{\"input\":\"{name}\",\"health\":\"{:?}\",\"good\":{},\"damaged\":{},\"blank\":{},\"lost\":{},\"duplicated\":{},\"reordered\":{},\"restarts\":{}{paths}}}",
                     self.health[index], c.good, c.damaged, c.blank, s.lost, s.duplicated, s.reordered, s.restarts
@@ -471,11 +551,22 @@ impl Service {
             })
             .collect();
         let alarms = (0..2)
-            .filter(|&i| self.inputs[i].is_some() && self.health[i] == Health::Faulty)
+            .filter(|&i| {
+                self.specs()[i].is_some()
+                    && (self.health[i] == Health::Faulty || self.inputs[i].is_none())
+            })
             .count()
             + usize::from(self.on_air == Source::Silence);
+        // Only with a filter, so the status without one stays as it was.
+        let output_refused = self
+            .fanout
+            .as_ref()
+            .filter(|f| f.from.is_set())
+            .map_or(String::new(), |f| {
+                format!(",\"tcp_refused\":{}", f.from.refused)
+            });
         format!(
-            "{{\"service\":\"synwave-broadcastd\",\"on_air\":\"{:?}\",\"alarms\":{alarms},\"changes\":{},\"packets_sent\":{},\"output_errors\":{},\"tcp_clients\":{},\"inputs\":[{}]}}\n",
+            "{{\"service\":\"synwave-broadcastd\",\"on_air\":\"{:?}\",\"alarms\":{alarms},\"changes\":{},\"packets_sent\":{},\"output_errors\":{},\"tcp_clients\":{}{output_refused},\"inputs\":[{}]}}\n",
             self.on_air,
             self.supervisor.changes(),
             self.sent,
@@ -789,6 +880,75 @@ mod tests {
         std::fs::remove_file(dir.join("control")).unwrap();
         service.tick(4000);
         assert_eq!(service.on_air(), Source::Primary);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_status_says_how_long_a_source_has_been_silent_and_whether_it_is_connected() {
+        let dir = directory("silent");
+        save(&dir.join("good.edi"), 3);
+        let text = "primary = file:good.edi\nbackup = tcp:127.0.0.1:0";
+        let mut service = Service::open(Settings::parse(text, &dir).unwrap()).unwrap();
+        assert!(service.status().contains("\"silent_ms\":null"));
+        service.tick(1000);
+        service.tick(1000);
+        let status = service.status();
+        assert!(status.contains("\"silent_ms\":0"), "{status}");
+        assert!(status.contains("\"connected\":false"), "{status}");
+        assert_eq!(status.matches("\"connected\"").count(), 1, "{status}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_source_that_cannot_be_opened_is_tried_again_only_when_asked_to() {
+        let dir = directory("retry");
+        let holder = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let address = holder.local_addr().unwrap();
+        let plain = format!("primary = udp:{address}");
+        assert!(Service::open(Settings::parse(&plain, &dir).unwrap()).is_err());
+        let text = format!("{plain}\ninput_retry = on");
+        let mut service = Service::open(Settings::parse(&text, &dir).unwrap()).unwrap();
+        service.tick(0);
+        assert!(service.status().contains("\"open\":false"));
+        drop(holder);
+        service.tick(4999);
+        assert!(service.status().contains("\"open\":false"));
+        service.tick(5000);
+        let status = service.status();
+        assert!(!status.contains("\"open\""), "{status}");
+        assert!(Settings::parse("primary = udp:127.0.0.1:1\ninput_retry = yes", &dir).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_tcp_output_can_be_limited_to_named_readers() {
+        let dir = directory("readers");
+        save(&dir.join("good.edi"), 3);
+        assert!(
+            Settings::parse("primary = file:good.edi\noutput_tcp_from = 127.0.0.1", &dir).is_err()
+        );
+        for (from, clients) in [("192.0.2.1", 0), ("127.0.0.1", 1)] {
+            let port = std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            let text = format!(
+                "primary = file:good.edi\noutput_tcp_listen = 127.0.0.1:{port}\noutput_tcp_from = {from}"
+            );
+            let mut service = Service::open(Settings::parse(&text, &dir).unwrap()).unwrap();
+            let _reader = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            service.tick(0);
+            let status = service.status();
+            assert!(
+                status.contains(&format!(
+                    "\"tcp_clients\":{clients},\"tcp_refused\":{}",
+                    1 - clients
+                )),
+                "{status}"
+            );
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

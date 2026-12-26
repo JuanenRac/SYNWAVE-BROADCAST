@@ -6,3 +6,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
+
+# The signal tests work seconds of samples; without this they take minutes.
+[profile.test]
+opt-level = 2

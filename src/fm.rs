@@ -3,16 +3,20 @@
 // Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
-//! The FM side as a program: measurements of a multiplex signal, the UECP input for the RDS data and the emergency
-//! warning. All are off unless the settings switch them on. Nothing here reaches a transmitter or an encoder. See
-//! `docs/FM.md`.
+//! The FM side as a program: measurements of a multiplex signal, the audio processor, lone sideband stereo and SCA
+//! of the simulated multiplex, the UECP input for the RDS data and the emergency warning. All are off unless the
+//! settings switch them on. Nothing here reaches a transmitter or an encoder. See `docs/FM.md` and
+//! `docs/PROCESSOR.md`.
 
 use std::io::{ErrorKind, Read};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
+use crate::audio::{self, Meters};
+use crate::chain::{self, Chain};
 use crate::mpx::{self, Analyzer, Report};
-use crate::mpx_sim::{Emergency, Generator, Signal};
+use crate::mpx_sim::{Emergency, Generator, Signal, Stereo};
 use crate::rds;
 use crate::transport::SourceFilter;
 use crate::uecp::{Addresses, Receiver, ENCODER_MAX, SITE_MAX};
@@ -65,6 +69,8 @@ pub struct Settings {
     /// The emergency warning: the file that says whether one is on. `None`: switched off.
     pub ews_file: Option<PathBuf>,
     pub ews_audio: EwsAudio,
+    /// Audio processor, stereo sidebands and SCA of the simulated signal.
+    pub chain: Chain,
 }
 
 impl Settings {
@@ -85,7 +91,9 @@ impl Settings {
             status_interval_ms: 1000,
             ews_file: None,
             ews_audio: EwsAudio::Off,
+            chain: Chain::default(),
         };
+        let mut chain = chain::Keys::default();
         let (mut ews, mut ews_file) = (false, None);
         let (mut measure, mut uecp) = (false, false);
         let (mut input, mut listen) = (None, None);
@@ -189,7 +197,11 @@ impl Settings {
                         _ => return Err(bad()),
                     }
                 }
-                _ => return Err(format!("line {number}: unknown key or empty value {key}")),
+                _ => match chain.take(key, value, directory) {
+                    Some(Ok(())) => {}
+                    Some(Err(())) => return Err(bad()),
+                    None => return Err(format!("line {number}: unknown key or empty value {key}")),
+                },
             }
         }
         if measure {
@@ -209,6 +221,14 @@ impl Settings {
                     "ews_audio needs mpx_measure = on and mpx_input = synthetic".to_string()
                 );
             }
+        }
+        settings.chain = chain.finish(&Signal::default(), settings.sample_rate)?;
+        // A processing that no signal would carry would look like one that is at work.
+        if settings.chain.is_used() && settings.mpx != Some(MpxInput::Synthetic) {
+            return Err(
+                "the audio processor, ssb and sca need mpx_measure = on and mpx_input = synthetic"
+                    .to_string(),
+            );
         }
         Ok(settings)
     }
@@ -268,6 +288,21 @@ pub struct Service {
     ews_read_ms: Option<u64>,
     alarms: u64,
     ews_errors: u64,
+    cost: Cost,
+    /// The cost at the last status.
+    reported: Cost,
+    meters: Option<Meters>,
+}
+
+/// Processor time spent on the signal.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Cost {
+    /// Length of the signal made or read.
+    pub signal: Duration,
+    /// Time to make it: processor and multiplex.
+    pub generate: Duration,
+    /// Time to measure it.
+    pub measure: Duration,
 }
 
 /// A file of 32 bit samples, little endian, as they are.
@@ -302,14 +337,24 @@ impl Service {
         let measure = match &settings.mpx {
             None => None,
             Some(input) => {
+                let mut analyzer = Analyzer::new(settings.sample_rate)?;
                 let source = match input {
-                    MpxInput::Synthetic => Source::Synthetic(Box::new(Generator::new(
-                        settings.sample_rate,
-                        Signal::default(),
-                    ))),
+                    MpxInput::Synthetic => {
+                        let mut generator = Generator::new(settings.sample_rate, Signal::default());
+                        let chain = &settings.chain;
+                        if let Some(program) = chain.program(settings.sample_rate, raw_samples)? {
+                            generator.set_program(program);
+                        }
+                        generator.set_stereo(chain.stereo);
+                        if let Some(sca) = chain.sca(raw_samples)? {
+                            analyzer.follow_sca(sca.frequency_hz)?;
+                            generator.set_sca(Some(sca));
+                        }
+                        Source::Synthetic(Box::new(generator))
+                    }
                     MpxInput::File(path) => Source::File(samples_of(path)?, 0),
                 };
-                Some((source, Analyzer::new(settings.sample_rate)?))
+                Some((source, analyzer))
             }
         };
         let link = match settings.uecp {
@@ -338,6 +383,9 @@ impl Service {
             ews_read_ms: None,
             alarms: 0,
             ews_errors: 0,
+            cost: Cost::default(),
+            reported: Cost::default(),
+            meters: None,
             rds: settings.rds.clone(),
             receiver: Receiver::answering_to(settings.uecp_accept.clone()),
             settings,
@@ -359,6 +407,7 @@ impl Service {
         let count =
             (elapsed.min(CATCH_UP_MS) * u64::from(self.settings.sample_rate) / 1000) as usize;
         let mut samples = Vec::with_capacity(count);
+        let start = Instant::now();
         match source {
             Source::Synthetic(generator) => {
                 // Only on a change: the samples of a file are not copied at every call.
@@ -374,7 +423,17 @@ impl Service {
                 }
             }
         }
+        let made = Instant::now();
         analyzer.push(&samples);
+        self.cost.signal +=
+            Duration::from_secs_f64(count as f64 / f64::from(self.settings.sample_rate));
+        self.cost.generate += made - start;
+        self.cost.measure += made.elapsed();
+    }
+
+    /// Processor time of the signal since the start.
+    pub fn cost(&self) -> Cost {
+        self.cost
     }
 
     // Once a second. No file means no warning; a file that cannot be read, or words not understood, keep what there was:
@@ -503,8 +562,27 @@ impl Service {
         } else {
             "null".to_string()
         };
+        if let Some((Source::Synthetic(generator), _)) = &mut self.measure {
+            self.meters = generator.take_meters();
+        }
+        let processing = self.meters.as_ref().map_or("null".to_string(), meters_json);
+        let stereo = match (&self.measure, self.settings.chain.stereo) {
+            (Some((Source::Synthetic(_), _)), Stereo::Dsb) => "\"dsb\"",
+            (Some((Source::Synthetic(_), _)), Stereo::Ssb) => "\"ssb\"",
+            _ => "null",
+        };
+        // Share of the time of the signal spent on it, since the last status.
+        let signal = (self.cost.signal - self.reported.signal).as_secs_f64();
+        let share =
+            |time: Duration| number((signal > 0.0).then(|| 100.0 * time.as_secs_f64() / signal));
+        let cpu = format!(
+            "{{\"generate_percent\":{},\"measure_percent\":{}}}",
+            share(self.cost.generate - self.reported.generate),
+            share(self.cost.measure - self.reported.measure)
+        );
+        self.reported = self.cost;
         format!(
-            "{{\"service\":\"synwave-fm\",\"origin\":{origin},\"mpx\":{measured},\"uecp\":{uecp},\"ews\":{ews},\"rds_set\":{}}}\n",
+            "{{\"service\":\"synwave-fm\",\"origin\":{origin},\"mpx\":{measured},\"uecp\":{uecp},\"ews\":{ews},\"stereo_mode\":{stereo},\"processing\":{processing},\"cpu\":{cpu},\"rds_set\":{}}}\n",
             rds_json(&self.on_air_rds())
         )
     }
@@ -560,9 +638,28 @@ fn rds_json(data: &rds::Data) -> String {
     )
 }
 
+fn meters_json(m: &Meters) -> String {
+    let dbfs = |v: f64| number((v > 0.0).then(|| 20.0 * v.log10()));
+    let bands: Vec<String> = m
+        .band_reduction_db
+        .iter()
+        .take(audio::BANDS)
+        .map(|&v| number(Some(v)))
+        .collect();
+    format!(
+        "{{\"input_peak_dbfs\":{},\"output_peak_dbfs\":{},\"agc_gain_db\":{},\"band_reduction_db\":[{}],\"limiter_reduction_db\":{},\"non_finite\":{}}}",
+        dbfs(m.input_peak),
+        dbfs(m.output_peak),
+        number(Some(m.agc_gain_db)),
+        bands.join(","),
+        number(Some(m.limiter_reduction_db)),
+        m.non_finite
+    )
+}
+
 fn report_json(r: &Report) -> String {
     format!(
-        "{{\"deviation_peak_hz\":{},\"limit_hz\":{},\"over_limit_ms\":{},\"power_dbr\":{},\"window_s\":{},\"stereo\":{},\"pilot_deviation_hz\":{},\"pilot_frequency_hz\":{},\"left_db\":{},\"right_db\":{},\"rds_deviation_hz\":{},\"rds_synchronised\":{},\"rds_blocks_good\":{},\"rds_blocks_bad\":{},\"rds\":{}}}",
+        "{{\"deviation_peak_hz\":{},\"limit_hz\":{},\"over_limit_ms\":{},\"power_dbr\":{},\"window_s\":{},\"stereo\":{},\"pilot_deviation_hz\":{},\"pilot_frequency_hz\":{},\"left_db\":{},\"right_db\":{},\"quadrature_db\":{},\"sca_deviation_hz\":{},\"rds_deviation_hz\":{},\"rds_synchronised\":{},\"rds_blocks_good\":{},\"rds_blocks_bad\":{},\"rds\":{}}}",
         number(Some(r.deviation_peak_hz)),
         mpx::DEVIATION_LIMIT_HZ,
         number(Some(r.over_limit_ms)),
@@ -573,6 +670,8 @@ fn report_json(r: &Report) -> String {
         number(r.pilot_frequency_hz),
         number(r.left_db),
         number(r.right_db),
+        number(r.quadrature_db),
+        number(r.sca_deviation_hz),
         number(r.rds_deviation_hz),
         r.rds_synchronised,
         r.rds_blocks_good,
@@ -597,6 +696,7 @@ mod tests {
         ] {
             let settings = Settings::parse(text, base).unwrap();
             assert!(settings.mpx.is_none() && settings.uecp.is_none());
+            assert!(!settings.chain.is_used());
         }
         let mut service = Service::open(Settings::parse("", base).unwrap()).unwrap();
         service.tick(0);
@@ -606,6 +706,47 @@ mod tests {
             status.contains("\"origin\":null,\"mpx\":null,\"uecp\":null"),
             "{status}"
         );
+    }
+
+    #[test]
+    fn the_whole_chain_works_in_the_simulated_signal_and_is_reported() {
+        let dir =
+            std::env::temp_dir().join(format!("synwave_broadcast_chain_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // One second of a loud tone on the left and a quiet one on the right.
+        let audio: Vec<u8> = (0..48_000u32)
+            .flat_map(|i| {
+                let t = i as f32 / 48_000.0 * std::f32::consts::TAU;
+                [(1_000.0 * t).sin() * 0.9, (3_000.0 * t).sin() * 0.3]
+            })
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        std::fs::write(dir.join("audio.raw"), audio).unwrap();
+        let text = "mpx_measure = on\nmpx_input = synthetic\naudio_input = file:audio.raw\nlow_cut_hz = 30\nagc = on\nmultiband = on\npreemphasis_us = 50\nlimiter = on\ndrive_db = 6\nstereo_mode = ssb\nsca = on\nrds_pi = E2F4";
+        let mut service = Service::open(Settings::parse(text, &dir).unwrap()).unwrap();
+        for step in 0..=20u64 {
+            service.tick(step * 100);
+        }
+        service.status();
+        for step in 21..=30u64 {
+            service.tick(step * 100);
+        }
+        let status = service.status();
+        for part in [
+            "\"stereo_mode\":\"ssb\"",
+            "\"processing\":{\"input_peak_dbfs\":-0.",
+            "\"rds_synchronised\":true",
+            "\"over_limit_ms\":0.00",
+            "\"generate_percent\":",
+        ] {
+            assert!(status.contains(part), "{part} {status}");
+        }
+        assert!(!status.contains("\"sca_deviation_hz\":null"), "{status}");
+        assert!(service.cost().signal >= Duration::from_secs(2));
+        std::fs::write(dir.join("odd.raw"), [0u8; 4]).unwrap();
+        let odd = "mpx_measure = on\nmpx_input = synthetic\naudio_input = file:odd.raw";
+        assert!(Service::open(Settings::parse(odd, &dir).unwrap()).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

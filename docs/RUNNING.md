@@ -32,7 +32,8 @@ Off unless set. `output_tcp_from` names the addresses (up to eight) a program ma
 
 ## A source that is not there yet
 
-`input_retry = on` (off as it comes) keeps the service running when the primary or the backup cannot be opened at start, for example before the network has its address: it is tried again every 5 seconds, shows `"open":false` in the status and counts as an alarm until then. Second paths are still opened at start only.
+`input_retry = on` (off as it comes) keeps the service running when the primary or the backup cannot be opened at start, for example before the network has its address: it is tried again every 5 seconds, shows `"open":false` in the status and counts as an alarm until then. The same goes for `primary_path2` and `backup_path2`: while one of the two
+paths of a source cannot be opened, the other one carries it, the path that waits shows `"open":false` in `paths` and counts as an alarm.
 
 Every source in the status has `silent_ms`, the time since its last packet with a right CRC (`null` before the first), and a `tcp` source `connected`, whether its other end is there.
 

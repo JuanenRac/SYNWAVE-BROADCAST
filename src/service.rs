@@ -205,7 +205,8 @@ struct Counters {
 
 /// The second path of a source and what joins it with the first.
 struct Dual {
-    second: Input,
+    /// `None` while it could not be opened; tried again as the first paths are.
+    second: Option<Input>,
     merge: Merge,
     alone: [Tracker; 2],
     damaged: [u64; 2],
@@ -307,8 +308,13 @@ impl Service {
             .zip([&settings.primary_path2, &settings.backup_path2])
         {
             if let Some(spec) = spec {
+                let second = match Input::open_on(spec, interface) {
+                    Ok(input) => Some(input),
+                    Err(_) if settings.input_retry => None,
+                    Err(e) => return Err(e),
+                };
                 *slot = Some(Dual {
-                    second: Input::open_on(spec, interface)?,
+                    second,
                     merge: Merge::new(settings.redundancy_window),
                     alone: Default::default(),
                     damaged: [0; 2],
@@ -361,12 +367,22 @@ impl Service {
         self.retry_inputs(now_ms);
         let mut arrived: [Vec<Vec<u8>>; 2] = [Vec::new(), Vec::new()];
         for (index, input) in self.inputs.iter_mut().enumerate() {
-            let Some(input) = input else { continue };
-            input.poll_from(now_ms, &mut self.settings.from[index], &mut arrived[index]);
+            // With two paths, one that is open carries the source while the other is not.
+            let second_open = self.dual[index]
+                .as_ref()
+                .is_some_and(|d| d.second.is_some());
+            if input.is_none() && !second_open {
+                continue;
+            }
+            if let Some(input) = input {
+                input.poll_from(now_ms, &mut self.settings.from[index], &mut arrived[index]);
+            }
             if let Some(dual) = &mut self.dual[index] {
                 let mut other = Vec::new();
                 let filter = &mut self.settings.path2_from[index];
-                dual.second.poll_from(now_ms, filter, &mut other);
+                if let Some(second) = &mut dual.second {
+                    second.poll_from(now_ms, filter, &mut other);
+                }
                 arrived[index] = dual.join(std::mem::take(&mut arrived[index]), other);
             } else {
                 for packet in arrived[index].iter().filter(|p| af::is_sound(p)) {
@@ -419,8 +435,21 @@ impl Service {
         [&self.settings.primary, &self.settings.backup]
     }
 
+    fn second_specs(&self) -> [&Option<InputSpec>; 2] {
+        [&self.settings.primary_path2, &self.settings.backup_path2]
+    }
+
+    /// Whether the second path of a source is not open.
+    fn second_waits(&self, index: usize) -> bool {
+        self.dual[index]
+            .as_ref()
+            .is_some_and(|d| d.second.is_none())
+    }
+
     fn retry_inputs(&mut self, now_ms: u64) {
-        let waiting = (0..2).any(|i| self.inputs[i].is_none() && self.specs()[i].is_some());
+        let waiting = (0..2).any(|i| {
+            (self.inputs[i].is_none() && self.specs()[i].is_some()) || self.second_waits(i)
+        });
         if !waiting {
             return;
         }
@@ -435,11 +464,18 @@ impl Service {
             .multicast_interface
             .unwrap_or(Ipv4Addr::UNSPECIFIED);
         for index in 0..2 {
-            if self.inputs[index].is_some() {
-                continue;
+            if self.inputs[index].is_none() {
+                if let Some(spec) = self.specs()[index] {
+                    self.inputs[index] = Input::open_on(spec, interface).ok();
+                }
             }
-            if let Some(spec) = self.specs()[index] {
-                self.inputs[index] = Input::open_on(spec, interface).ok();
+            if self.second_waits(index) {
+                let second = self.second_specs()[index]
+                    .as_ref()
+                    .and_then(|spec| Input::open_on(spec, interface).ok());
+                if let Some(dual) = &mut self.dual[index] {
+                    dual.second = second;
+                }
             }
         }
     }
@@ -542,6 +578,8 @@ impl Service {
                             paths.push_str(&format!(",\"connected\":{connected}"));
                         }
                     }
+                    // A second path that is open carries the source.
+                    None if self.dual[index].as_ref().is_some_and(|d| d.second.is_some()) => {}
                     None => paths.push_str(",\"open\":false"),
                 }
                 format!(
@@ -556,6 +594,7 @@ impl Service {
                     && (self.health[i] == Health::Faulty || self.inputs[i].is_none())
             })
             .count()
+            + (0..2).filter(|&i| self.second_waits(i)).count()
             + usize::from(self.on_air == Source::Silence);
         // Only with a filter, so the status without one stays as it was.
         let output_refused = self
@@ -584,8 +623,11 @@ impl Service {
         let paths: Vec<String> = (0..2)
             .map(|path| {
                 let s = dual.alone[path].stats();
+                // Only while it is not open, so the status of open paths stays as it was.
+                let open = [self.inputs[index].is_some(), dual.second.is_some()][path];
+                let closed = if open { "" } else { ",\"open\":false" };
                 format!(
-                    "{{\"packets\":{},\"damaged\":{},\"lost\":{}}}",
+                    "{{\"packets\":{},\"damaged\":{},\"lost\":{}{closed}}}",
                     s.received, dual.damaged[path], s.lost
                 )
             })
@@ -917,6 +959,61 @@ mod tests {
         let status = service.status();
         assert!(!status.contains("\"open\""), "{status}");
         assert!(Settings::parse("primary = udp:127.0.0.1:1\ninput_retry = yes", &dir).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_second_path_that_cannot_be_opened_is_tried_again_only_when_asked_to() {
+        let dir = directory("retry2");
+        std::fs::write(dir.join("rules"), "recover_after_ms = 0\n").unwrap();
+        let port = |socket: &UdpSocket| socket.local_addr().unwrap().port();
+        // The first path is taken in one round and the second one in the other.
+        for held_first in [false, true] {
+            let holder = UdpSocket::bind("127.0.0.1:0").unwrap();
+            let spare = UdpSocket::bind("127.0.0.1:0").unwrap();
+            let (taken, free) = (port(&holder), port(&spare));
+            drop(spare);
+            let (first, second) = if held_first {
+                (taken, free)
+            } else {
+                (free, taken)
+            };
+            let plain = format!(
+                "primary = udp:127.0.0.1:{first}\nprimary_path2 = udp:127.0.0.1:{second}\nrules_file = rules"
+            );
+            assert!(Service::open(Settings::parse(&plain, &dir).unwrap()).is_err());
+            let text = format!("{plain}\ninput_retry = on");
+            let mut service = Service::open(Settings::parse(&text, &dir).unwrap()).unwrap();
+            // The path that is open carries the source meanwhile.
+            let source = UdpSocket::bind("127.0.0.1:0").unwrap();
+            source
+                .send_to(&test_packet(0, &[1; 24]), ("127.0.0.1", free))
+                .unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            service.tick(0);
+            let status = service.status();
+            assert_eq!(service.on_air(), Source::Primary, "{status}");
+            assert!(
+                status.contains("\"alarms\":1") && status.matches("\"open\":false").count() == 1,
+                "{status}"
+            );
+            drop(holder);
+            service.tick(4999);
+            assert!(service.status().contains("\"open\":false"));
+            service.tick(5000);
+            let status = service.status();
+            assert!(!status.contains("\"open\""), "{status}");
+            source
+                .send_to(&test_packet(1, &[1; 24]), ("127.0.0.1", taken))
+                .unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            service.tick(5001);
+            assert!(
+                service.status().contains("\"good\":2"),
+                "{}",
+                service.status()
+            );
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

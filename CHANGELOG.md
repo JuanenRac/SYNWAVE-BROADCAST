@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- RDS: alternative frequencies (method A, up to 25) sent in group 0A and read back (`rds_af`; none unless set; `af_hz` in the status).
+- RDS: clock time and date of the computer in group 4A, once a minute, with a local offset (`rds_ct`, off by default; `ct` in the status).
+- RDS: the programme type name, from the settings (`rds_ptyn`) or UECP, is now sent in group 10A and read back; before it was only kept.
+- RDS: extended country code in group 1A, sent and read (`rds_ecc`; not sent unless set; `ecc` in the status).
 - FM audio processor in the simulated multiplex of `synwave-fm` (`src/audio.rs`, guide in `docs/PROCESSOR.md`): audio from a file or two tones through a low cut, a slow level control, a five band compressor, pre-emphasis of 50 or 75 microseconds and a look-ahead peak limiter. Each part is off unless set. Tried with numbers on the host; not judged by listening.
 - Lone sideband stereo (`stereo_mode = ssb`) in the simulated multiplex, off unless set; with the limiter on, the audio part of the multiplex is limited too. Not tried with a receiver.
 - SCA subcarrier in the simulated multiplex, off unless set, with a tone, silence or a file of samples.

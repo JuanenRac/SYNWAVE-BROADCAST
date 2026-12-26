@@ -32,7 +32,20 @@ The status file is JSON, replaced in one step. `origin` is `SIMULATED` or `FILE`
 
 `rds_set` is what the settings and UECP asked for. `uecp` counts frames `accepted`, `rejected`, frames for an `other_address`, elements `ignored`
 and senders `refused`.
-RDS groups 0A and 2A are read; `ptyn` is taken by UECP and is not sent or read on the signal. The bit clock is taken from the pilot, so a
+## RDS groups
+
+Groups 0A and 2A carry the name, the flags and the radio text. Each of these goes out only when set:
+
+| Setting | Group | Content |
+|---|---|---|
+| `rds_af` | 0A | alternative frequencies, method A, up to 25 from 87.6 to 107.9 MHz |
+| `rds_ecc` | 1A | extended country code |
+| `rds_ptyn`, or UECP element 0x3E | 10A | programme type name |
+| `rds_ct = on`, `rds_ct_offset_half_hours` | 4A | date and time of this computer, once when the minute changes |
+
+`rds_set` and `mpx.rds` give them as `af_hz` (hertz), `ecc`, `ptyn` and `ct` (local time with its offset). The instant of a clock group is not aligned with the start of the minute as IEC 62106 asks of an encoder on air: this is a simulated signal. No receiver has read these groups.
+
+The bit clock is taken from the pilot, so a
 signal without pilot gives no RDS.
 
 ## Emergency warning

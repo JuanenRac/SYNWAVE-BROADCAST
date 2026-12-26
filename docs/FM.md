@@ -44,7 +44,7 @@ and no programme type name. The data of the settings and of UECP is kept underne
 
 `ews_audio` adds audio to the warning: `off` (as it comes, RDS only), `tone` (853 and 960 Hz in turn, half a second each, 30 kHz of deviation) or
 `file:PATH` (32 bit floats, one channel, at `sample_rate`, -1 to 1 being 45 kHz of deviation, looped, at most 256 MB). The audio takes the place of
-both channels in the signal of the built-in simulator only, so it needs `mpx_input = synthetic`; a file of samples is measured as it is.
+both channels in the signal of the built-in simulator only, so it needs `mpx_measure = on` with `mpx_input = synthetic`; a file of samples is measured as it is.
 
 The status carries `ews` (`null` while switched off): `active`, `audio`, `activations` and `errors`. `rds_set` is what is being sent. This is a
 method of this project: it is not an emergency alert system, it was not tried with a receiver, and nothing is transmitted.

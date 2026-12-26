@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Package build (started by hand) with `synwave-fm` and `synwave-broadcastd` for ARM64, to be signed and installed by the install command of SYNWAVE-OS.
+
 ## [0.0.3] - Emergency warning on FM and sturdier audio sources
 
 - Emergency warning in `synwave-fm`, off unless switched on: while its file says `on`, the RDS data carries programme type 31, TP, TA and the message as radio text; the data underneath comes back afterwards. Tried on the simulated signal only.

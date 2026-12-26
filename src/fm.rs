@@ -11,7 +11,7 @@
 use std::io::{ErrorKind, Read};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::audio::{self, Meters};
 use crate::chain::{self, Chain};
@@ -64,6 +64,9 @@ pub struct Settings {
     pub uecp_accept: Addresses,
     /// What the RDS holds at the start.
     pub rds: rds::Data,
+    /// Send the clock time of this computer in group 4A.
+    pub rds_ct: bool,
+    pub ct_offset_half_hours: i8,
     pub status_file: Option<PathBuf>,
     pub status_interval_ms: u64,
     /// The emergency warning: the file that says whether one is on. `None`: switched off.
@@ -91,10 +94,13 @@ impl Settings {
             status_interval_ms: 1000,
             ews_file: None,
             ews_audio: EwsAudio::Off,
+            rds_ct: false,
+            ct_offset_half_hours: 0,
             chain: Chain::default(),
         };
         let mut chain = chain::Keys::default();
         let (mut ews, mut ews_file) = (false, None);
+        let mut ct = false;
         let (mut measure, mut uecp) = (false, false);
         let (mut input, mut listen) = (None, None);
         let mut seen: Vec<&str> = Vec::new();
@@ -175,6 +181,48 @@ impl Settings {
                     settings.rds.ps = name;
                 }
                 "rds_rt" => settings.rds.rt = ascii(64)?,
+                "rds_af" => {
+                    let mut list = Vec::new();
+                    for item in value.split(',').map(str::trim).filter(|v| !v.is_empty()) {
+                        // MHz with at most one decimal.
+                        let (whole, tenth) = item.split_once('.').unwrap_or((item, "0"));
+                        let digits = |v: &str| v.bytes().all(|b| b.is_ascii_digit());
+                        let code = (tenth.len() == 1 && digits(whole) && digits(tenth))
+                            .then(|| whole.parse::<u32>().ok().zip(tenth.parse::<u32>().ok()))
+                            .flatten()
+                            .and_then(|(w, t)| w.checked_mul(10)?.checked_add(t))
+                            .and_then(rds::af_code)
+                            .ok_or_else(bad)?;
+                        if list.len() == rds::AF_MAX || list.contains(&code) {
+                            return Err(bad());
+                        }
+                        list.push(code);
+                    }
+                    settings.rds.af = list;
+                }
+                "rds_ecc" => {
+                    settings.rds.ecc = Some(
+                        (value.len() == 2 && value.bytes().all(|b| b.is_ascii_hexdigit()))
+                            .then(|| u8::from_str_radix(value, 16).ok())
+                            .flatten()
+                            .filter(|&ecc| ecc != 0)
+                            .ok_or_else(bad)?,
+                    )
+                }
+                "rds_ptyn" => {
+                    let mut name = [b' '; 8];
+                    let given = ascii(8)?;
+                    name[..given.len()].copy_from_slice(&given);
+                    settings.rds.ptyn = name;
+                }
+                "rds_ct" => ct = switch()?,
+                "rds_ct_offset_half_hours" => {
+                    settings.ct_offset_half_hours = value
+                        .parse()
+                        .ok()
+                        .filter(|n| (-24..=28).contains(n))
+                        .ok_or_else(bad)?
+                }
                 "status_file" if !value.is_empty() => {
                     settings.status_file = Some(directory.join(value))
                 }
@@ -213,6 +261,7 @@ impl Settings {
                 return Err("uecp needs uecp_from: the protocol has no authentication".to_string());
             }
         }
+        settings.rds_ct = ct;
         if ews {
             settings.ews_file = Some(ews_file.ok_or("ews needs ews_file")?);
             // Audio that no signal would carry would look like a warning that is heard.
@@ -478,6 +527,12 @@ impl Service {
             data.rt = message.clone();
             data.ptyn = [0; 8];
         }
+        if self.settings.rds_ct {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH);
+            data.ct = now.ok().map(|since| {
+                rds::ClockTime::from_unix(since.as_secs(), self.settings.ct_offset_half_hours)
+            });
+        }
         data
     }
 
@@ -626,7 +681,7 @@ fn rds_json(data: &rds::Data) -> String {
         .pi
         .map_or("null".to_string(), |pi| format!("\"{pi:04X}\""));
     format!(
-        "{{\"pi\":{pi},\"ps\":{},\"rt\":{},\"pty\":{},\"ptyn\":{},\"tp\":{},\"ta\":{},\"ms\":{},\"di\":{}}}",
+        "{{\"pi\":{pi},\"ps\":{},\"rt\":{},\"pty\":{},\"ptyn\":{},\"tp\":{},\"ta\":{},\"ms\":{},\"di\":{},\"ct\":{},\"af_hz\":[{}],\"ecc\":{}}}",
         quoted(&rds::text(&data.ps)),
         quoted(&rds::text(&data.rt)),
         data.pty,
@@ -634,7 +689,16 @@ fn rds_json(data: &rds::Data) -> String {
         data.tp,
         data.ta,
         data.music,
-        data.di
+        data.di,
+        data.ct
+            .map_or("null".to_string(), |ct| quoted(&ct.local())),
+        data.af
+            .iter()
+            .map(|&code| rds::af_hz(code).to_string())
+            .collect::<Vec<_>>()
+            .join(","),
+        data.ecc
+            .map_or("null".to_string(), |ecc| format!("\"{ecc:02X}\""))
     )
 }
 
@@ -831,6 +895,43 @@ mod tests {
             status.contains("\"accepted\":1") && status.contains("\"other_address\":1"),
             "{status}"
         );
+    }
+
+    #[test]
+    fn the_settings_of_the_further_rds_groups() {
+        let text = "rds_af = 89.1, 100.4,107.9\nrds_ecc = E2\nrds_ptyn = ROCK\nrds_ct = on\nrds_ct_offset_half_hours = -3";
+        let settings = Settings::parse(text, Path::new(".")).unwrap();
+        assert_eq!(settings.rds.af, [16, 129, 204]);
+        assert_eq!(
+            (settings.rds.ecc, settings.rds.ptyn),
+            (Some(0xE2), *b"ROCK    ")
+        );
+        assert!(settings.rds_ct && settings.ct_offset_half_hours == -3);
+        let service = Service::open(settings).unwrap();
+        let sent = service.on_air_rds();
+        assert!(sent.ct.is_some_and(|ct| ct.local().ends_with("-01:30")));
+        let status = rds_json(&sent);
+        assert!(
+            status.contains("\"af_hz\":[89100000,100400000,107900000]"),
+            "{status}"
+        );
+        assert!(status.contains("\"ecc\":\"E2\""), "{status}");
+        let plain = Settings::parse("", Path::new(".")).unwrap();
+        assert!(!plain.rds_ct && plain.rds.af.is_empty() && plain.rds.ecc.is_none());
+        for wrong in [
+            "rds_af = 87.5",
+            "rds_af = 108",
+            "rds_af = 89.15",
+            "rds_af = 89.1, 89.1",
+            "rds_af = x",
+            "rds_ecc = 00",
+            "rds_ecc = E",
+            "rds_ptyn = NINE CHARS",
+            "rds_ct = yes",
+            "rds_ct_offset_half_hours = 29",
+        ] {
+            assert!(Settings::parse(wrong, Path::new(".")).is_err(), "{wrong}");
+        }
     }
 
     #[test]

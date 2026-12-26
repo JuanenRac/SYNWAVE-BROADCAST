@@ -1,0 +1,141 @@
+# =============================================================================
+# SYNWAVE - Manual package build (build here, sign locally)
+# Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+# GPL-3.0-or-later - see LICENSE
+# =============================================================================
+# Written by SYNWAVE-DOCS/tools/sync_ci_tools.py - do not edit this copy.
+#
+# Started by hand only (workflow_dispatch). It builds the commit of the main branch it was started from, writes SHA256SUMS, attests the provenance of
+# the files and uploads them as one artifact. It holds no key, signs nothing (unsigned files) and publishes no release.
+
+name: Package build (manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and attest
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check the commit and the version
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          # only code that is already in main is built
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main || { echo "::error::this commit is not part of the main branch"; exit 1; }
+          version="$(python3 -c "import json; print(json.load(open('synwave.project.json', encoding='utf-8'))['version'])")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::unexpected version $version"; exit 1; }
+          grep -q "^## \[$version\]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)" >> "$GITHUB_ENV"
+
+      - name: Build the programs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked
+          test "$(uname -m)" = aarch64
+      - name: Pack the programs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          python3 - "out/synwave-broadcast-$VERSION.tgz" <<'PY'
+          import gzip, io, os, sys, tarfile
+          from pathlib import Path
+
+          entries = [("VERSION", (os.environ["VERSION"] + "\n").encode())]
+          for source, name in [('target/release/synwave-fm', 'synwave-fm'), ('target/release/synwave-broadcastd', 'synwave-broadcastd')]:
+              path = Path(source)
+              if path.is_dir():
+                  entries += [((Path(name) / item.relative_to(path)).as_posix(), item.read_bytes())
+                              for item in sorted(path.rglob("*")) if item.is_file() and "__pycache__" not in item.parts]
+              elif path.is_file():
+                  entries.append((name, path.read_bytes()))
+              else:
+                  raise SystemExit("::error::missing " + source)
+          with open(sys.argv[1], "wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=0) as zipped:
+              with tarfile.open(fileobj=zipped, mode="w", format=tarfile.GNU_FORMAT) as tar:
+                  for name, data in entries:
+                      info = tarfile.TarInfo(name)
+                      info.size = len(data)
+                      info.mode = 0o644
+                      info.mtime = int(os.environ["SOURCE_DATE_EPOCH"])
+                      tar.addfile(info, io.BytesIO(data))
+          print(len(entries), "files packed")
+          PY
+
+      - name: Write SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd out
+          sha256sum -- * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          cat SHA256SUMS
+          { echo "### SYNWAVE-BROADCAST $VERSION (unsigned)"; sed 's/^/- /' SHA256SUMS; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attest the provenance of the files
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/*
+
+      - name: Upload the build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: synwave-broadcast-${{ steps.plan.outputs.version }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 30
+
+  verify:
+    name: Verify the artifact
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - name: Download the build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: synwave-broadcast-${{ needs.build.outputs.version }}
+          path: build
+
+      - name: Check hashes and attestation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd build
+          sha256sum -c SHA256SUMS
+          for file in *; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/package-build.yml" --source-digest "$GITHUB_SHA" >/dev/null
+            echo "attestation ok: $file"
+          done

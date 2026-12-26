@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Project manifest: maturity `functional` and evidence `simulator`, shown by the README files and the banner. Tried with automated tests and simulation, not on real hardware.
 - FM audio processor in the simulated multiplex of `synwave-fm` (`src/audio.rs`, guide in `docs/PROCESSOR.md`): audio from a file or two tones through a low cut, a slow level control, a five band compressor, pre-emphasis of 50 or 75 microseconds and a look-ahead peak limiter. Each part is off unless set. Tried with numbers on the host; not judged by listening.
 - Lone sideband stereo (`stereo_mode = ssb`) in the simulated multiplex, off unless set; with the limiter on, the audio part of the multiplex is limited too. Not tried with a receiver.
 - SCA subcarrier in the simulated multiplex, off unless set, with a tone, silence or a file of samples.
